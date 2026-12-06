@@ -1,0 +1,194 @@
+package dev.farview;
+
+import dev.farview.config.FarViewConfig;
+import dev.farview.core.LodWorld;
+import dev.farview.gen.FastGenerator;
+import dev.farview.ingest.ChunkSnapshot;
+import dev.farview.platform.DeviceProfile;
+import dev.farview.render.LodRenderer;
+import dev.farview.storage.LodStorage;
+import dev.farview.v.GpuBackend;
+import dev.farview.work.Workers;
+import java.nio.file.Path;
+import net.fabricmc.loader.api.FabricLoader;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.multiplayer.ServerData;
+import net.minecraft.world.level.chunk.LevelChunk;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/** Global entry point tying config, workers, the per-dimension LOD world and the renderer together. */
+public final class FarView {
+	public static final String MOD_ID = "farview";
+	public static final Logger LOG = LoggerFactory.getLogger("FarView");
+
+	private static FarViewConfig config;
+	private static Workers workers;
+	private static LodWorld world;
+	private static ClientLevel worldLevel;
+	private static LodRenderer renderer;
+	private static boolean rendererFailed;
+	private static volatile float frameTimeMs = 16f;
+	private static long lastFrameNanos;
+
+	private FarView() {}
+
+	public static void init() {
+		config = FarViewConfig.load();
+		LOG.info("FarView starting on {}", DeviceProfile.get());
+	}
+
+	public static FarViewConfig config() { return config; }
+	public static LodWorld world() { return world; }
+	public static LodRenderer renderer() { return renderer; }
+	public static Workers workers() { return workers; }
+	public static float frameTimeMs() { return frameTimeMs; }
+
+	public static boolean active() {
+		return config != null && config.enabled && world != null;
+	}
+
+	/** Far clip distance needed to see the LODs (0 when inactive). */
+	public static float farPlaneBlocks() {
+		return active() ? config.rLodDistanceBlocks * 1.5f + 512f : 0f;
+	}
+
+	/** Where fog should end (0 = leave vanilla fog alone). */
+	public static float fogEndBlocks() {
+		return active() && config.extendFog ? config.rLodDistanceBlocks : 0f;
+	}
+
+	// ------------------------------------------------------------------------------------------------
+	// Render hooks (called from version mixins)
+	// ------------------------------------------------------------------------------------------------
+
+	public static void beforeLevelRender() {
+		long now = System.nanoTime();
+		if (lastFrameNanos != 0) {
+			float dt = (now - lastFrameNanos) / 1_000_000f;
+			frameTimeMs = frameTimeMs * 0.9f + Math.min(dt, 250f) * 0.1f;
+		}
+		lastFrameNanos = now;
+		if (rendererFailed) return;
+		try {
+			if (renderer == null) {
+				GpuBackend backend = new GpuBackend();
+				DeviceProfile prof = DeviceProfile.refineWithGpu(backend.deviceName());
+				config.resolve(prof);
+				LOG.info("FarView renderer on {} ({}) - device profile: {}, indirect draws: {}",
+					backend.deviceName(), backend.backendName(), prof, backend.supportsIndirect() && config.allowIndirectDraw);
+				renderer = new LodRenderer(backend);
+			}
+			renderer.prepare();
+		} catch (Throwable t) {
+			rendererFailed = true;
+			LOG.error("FarView renderer failed and has been disabled for this session", t);
+		}
+	}
+
+	public static void drawInPass(Object pass) {
+		if (renderer == null || rendererFailed) return;
+		try {
+			renderer.draw(pass);
+		} catch (Throwable t) {
+			rendererFailed = true;
+			LOG.error("FarView draw failed and has been disabled for this session", t);
+		}
+	}
+
+	// ------------------------------------------------------------------------------------------------
+	// World lifecycle
+	// ------------------------------------------------------------------------------------------------
+
+	public static void tick() {
+		Minecraft mc = Minecraft.getInstance();
+		ClientLevel level = mc.level;
+		if (level != worldLevel) {
+			closeWorld();
+			if (level != null && config.enabled) openWorld(mc, level);
+		}
+	}
+
+	private static void openWorld(Minecraft mc, ClientLevel level) {
+		if (workers == null) workers = new Workers(config.rWorkers);
+		String dim = level.dimension().identifier().toString().replace(':', '_').replace('/', '_');
+		Path root = FabricLoader.getInstance().getGameDir().resolve("farview").resolve(worldId(mc)).resolve(dim);
+		FastGenerator gen = null;
+		try {
+			gen = FastGenerator.create(mc.getSingleplayerServer(), level.dimension());
+		} catch (Throwable t) {
+			LOG.warn("LOD generator unavailable for {}", dim, t);
+		}
+		world = new LodWorld(dim, level.getMinY(), new LodStorage(root), gen, workers);
+		worldLevel = level;
+		LOG.info("FarView: opened {} (generator: {})", root, gen != null ? "fast" : "off");
+	}
+
+	public static void closeWorld() {
+		if (world != null) {
+			LodWorld w = world;
+			world = null;
+			if (workers != null) workers.clear();
+			w.close();
+			if (renderer != null) renderer.reset();
+		}
+		worldLevel = null;
+	}
+
+	private static String worldId(Minecraft mc) {
+		String id;
+		if (mc.getSingleplayerServer() != null) {
+			id = "sp_" + mc.getSingleplayerServer().getWorldData().getLevelName();
+		} else {
+			ServerData sd = mc.getCurrentServer();
+			id = "mp_" + (sd != null ? sd.ip : "unknown");
+		}
+		return id.replaceAll("[^A-Za-z0-9._-]", "_");
+	}
+
+	public static void onChunkLoad(ClientLevel level, LevelChunk chunk) {
+		LodWorld w = world;
+		if (w == null || level != worldLevel) return;
+		ChunkSnapshot s = ChunkSnapshot.of(chunk);
+		if (s != null) w.ingest(s);
+	}
+
+	public static void onColorsRebuilt() {
+		LodWorld w = world;
+		if (w != null) w.remeshAll();
+	}
+
+	public static void reloadConfig() {
+		FarViewConfig fresh = FarViewConfig.load();
+		fresh.resolve(DeviceProfile.get());
+		config = fresh;
+		Minecraft mc = Minecraft.getInstance();
+		closeWorld();
+		if (workers != null) {
+			workers.shutdown();
+			workers = null;
+		}
+		if (mc.level != null && config.enabled) openWorld(mc, mc.level);
+	}
+
+	/** Delete all stored LODs for the current dimension and rebuild them. */
+	public static void purge() {
+		LodWorld w = world;
+		if (w == null) return;
+		if (workers != null) workers.clear();
+		w.purge();
+		if (renderer != null) renderer.reset();
+	}
+
+	public static void onChunkUnload(ClientLevel level, LevelChunk chunk) {
+		// Re-capture on unload so block edits made while the chunk was loaded end up in the LODs.
+		onChunkLoad(level, chunk);
+	}
+
+	public static void shutdown() {
+		closeWorld();
+		if (workers != null) workers.shutdown();
+		if (renderer != null) renderer.close();
+	}
+}

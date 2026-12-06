@@ -1,0 +1,466 @@
+package dev.farview.render;
+
+import dev.farview.FarView;
+import dev.farview.color.BlockColors;
+import dev.farview.config.FarViewConfig;
+import dev.farview.core.LodNode;
+import dev.farview.core.LodWorld;
+import dev.farview.core.NodeKey;
+import dev.farview.mesh.LodMesher;
+import dev.farview.mesh.Mesh;
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import net.minecraft.client.Camera;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.world.phys.Vec3;
+import org.joml.FrustumIntersection;
+import org.joml.Matrix4f;
+import org.lwjgl.system.MemoryUtil;
+
+/**
+ * Render-thread side: chooses which nodes to draw (quadtree LOD selection), uploads finished meshes within a
+ * per-frame budget, culls, and builds the draw commands that the backend issues inside the main pass.
+ */
+public final class LodRenderer {
+	private final RenderBackend backend;
+	private final Arena arena = new Arena();
+	private final Set<LodNode> onGpu = new HashSet<>();
+	private final List<LodNode> uploadQueue = new ArrayList<>();
+
+	private final List<LodNode> draw = new ArrayList<>();
+	private final List<Boolean> drawClip = new ArrayList<>();
+	private final FrustumIntersection frustum = new FrustumIntersection();
+	private final Matrix4f viewRot = new Matrix4f();
+	private final Matrix4f cullProj = new Matrix4f();
+
+	private ByteBuffer uniforms = MemoryUtil.memAlloc(RenderBackend.UNIFORM_SLOT * 4);
+	private ByteBuffer commands = MemoryUtil.memAlloc(RenderBackend.COMMAND_BYTES * 4096);
+	private int[] cmdArray = new int[4 * 4096];
+	private final RenderBackend.Batch[] batches = new RenderBackend.Batch[4];
+	private int batchCount;
+
+	private int originX = Integer.MIN_VALUE, originZ, originId, prevOriginId = -1;
+	private int prevOriginX, prevOriginZ;
+	private long frame;
+	private double camX, camY, camZ;
+	private int clipRadius;
+	private boolean active;
+
+	// Stats
+	public int statDrawn, statCulled, statCommands, statUploadsKb;
+	public long statQuads;
+
+	public LodRenderer(RenderBackend backend) {
+		this.backend = backend;
+		for (int i = 0; i < batches.length; i++) batches[i] = new RenderBackend.Batch();
+	}
+
+	public RenderBackend backend() { return backend; }
+	public Arena arena() { return arena; }
+
+	/** Called at the start of level rendering, before the main render pass opens. */
+	public void prepare() {
+		active = false;
+		batchCount = 0;
+		FarViewConfig cfg = FarView.config();
+		LodWorld world = FarView.world();
+		Minecraft mc = Minecraft.getInstance();
+		ClientLevel level = mc.level;
+		freeEvicted(world);
+		if (!cfg.enabled || world == null || level == null) return;
+		BlockColors.ensureBuilt();
+
+		Camera camera = mc.gameRenderer.mainCamera();
+		if (!camera.isInitialized()) return;
+		frame++;
+		Vec3 pos = camera.position();
+		camX = pos.x;
+		camY = pos.y;
+		camZ = pos.z;
+		world.setCamera(camX, camZ);
+
+		updateOrigin(world);
+
+		int lodRadius = cfg.rLodDistanceBlocks;
+		int detail = cfg.rDetailDistance;
+		clipRadius = Math.max(0, (mc.options.getEffectiveRenderDistance() - 1) * 16);
+
+		// ---- Select nodes ----
+		draw.clear();
+		drawClip.clear();
+		int top = 0;
+		while (top < NodeKey.MAX_LEVEL && ((long) detail << top) < lodRadius) top++;
+		int span = NodeKey.span(top);
+		int x0 = (int) Math.floor((camX - lodRadius) / span), x1 = (int) Math.floor((camX + lodRadius) / span);
+		int z0 = (int) Math.floor((camZ - lodRadius) / span), z1 = (int) Math.floor((camZ + lodRadius) / span);
+		for (int x = x0; x <= x1; x++) {
+			for (int z = z0; z <= z1; z++) {
+				select(world, top, x, z, lodRadius, detail);
+			}
+		}
+
+		uploadMeshes(world, cfg);
+		buildCommands(world, camera, level, lodRadius);
+		world.maintain(lodRadius, detail);
+		active = batchCount > 0;
+	}
+
+	private void updateOrigin(LodWorld world) {
+		int ox = LodMesher.snapOrigin(camX), oz = LodMesher.snapOrigin(camZ);
+		int threshold = NodeKey.span(NodeKey.MAX_LEVEL) * 3 / 4;
+		if (originX == Integer.MIN_VALUE) {
+			originX = ox;
+			originZ = oz;
+			originId = 1;
+			world.setOrigin(originX, originZ, originId);
+		} else if (Math.abs(camX - originX) > threshold || Math.abs(camZ - originZ) > threshold) {
+			prevOriginX = originX;
+			prevOriginZ = originZ;
+			prevOriginId = originId;
+			originX = ox;
+			originZ = oz;
+			originId++;
+			world.setOrigin(originX, originZ, originId);
+			world.remeshAll();
+		}
+	}
+
+	private boolean drawable(LodNode n) {
+		return n.gpuVersion >= 0 && (n.meshEmpty || n.gpuOrigin == originId || n.gpuOrigin == prevOriginId);
+	}
+
+	private double horizDist(int level, int x, int z) {
+		int span = NodeKey.span(level);
+		double minX = (double) x * span, minZ = (double) z * span;
+		double dx = Math.max(0, Math.max(minX - camX, camX - (minX + span)));
+		double dz = Math.max(0, Math.max(minZ - camZ, camZ - (minZ + span)));
+		return Math.sqrt(dx * dx + dz * dz);
+	}
+
+	private double farthestCorner(int level, int x, int z) {
+		int span = NodeKey.span(level);
+		double minX = (double) x * span, minZ = (double) z * span;
+		double dx = Math.max(Math.abs(camX - minX), Math.abs(camX - (minX + span)));
+		double dz = Math.max(Math.abs(camZ - minZ), Math.abs(camZ - (minZ + span)));
+		return Math.sqrt(dx * dx + dz * dz);
+	}
+
+	/** True if this area needs nothing from us: out of range, or fully covered by vanilla terrain. */
+	private boolean covered(int level, int x, int z, int lodRadius) {
+		return horizDist(level, x, z) > lodRadius || (clipRadius > 0 && farthestCorner(level, x, z) < clipRadius);
+	}
+
+	private void select(LodWorld world, int level, int x, int z, int lodRadius, int detail) {
+		if (covered(level, x, z, lodRadius)) return;
+		double dist = horizDist(level, x, z);
+		long key = NodeKey.of(level, x, z);
+		LodNode n = world.node(key);
+		double prio = dist / NodeKey.span(level);
+
+		boolean split = level > 0 && dist < ((double) detail * (1 << (level - 1)));
+		if (split) {
+			boolean ready = true;
+			for (int i = 0; i < 4; i++) {
+				int cx = (x << 1) | (i & 1), cz = (z << 1) | (i >> 1);
+				if (covered(level - 1, cx, cz, lodRadius)) continue;
+				LodNode c = world.node(NodeKey.of(level - 1, cx, cz));
+				if (!drawable(c)) {
+					ready = false;
+					world.request(c, horizDist(level - 1, cx, cz) / NodeKey.span(level - 1));
+				}
+			}
+			if (ready) {
+				n.lastTouched = System.currentTimeMillis();
+				for (int i = 0; i < 4; i++) select(world, level - 1, (x << 1) | (i & 1), (z << 1) | (i >> 1), lodRadius, detail);
+				return;
+			}
+		}
+		world.request(n, prio);
+		if (drawable(n) && !n.meshEmpty) {
+			draw.add(n);
+			drawClip.add(clipRadius > 0 && dist < clipRadius);
+		}
+	}
+
+	private void uploadMeshes(LodWorld world, FarViewConfig cfg) {
+		for (LodNode n; (n = world.meshReady.poll()) != null; ) uploadQueue.add(n);
+		if (uploadQueue.isEmpty()) {
+			statUploadsKb = 0;
+			return;
+		}
+		// Nearest first.
+		uploadQueue.sort((a, b) -> Double.compare(
+			horizDist(a.level, a.x, a.z) / a.span(), horizDist(b.level, b.x, b.z) / b.span()));
+		long budget = cfg.rUploadBudget, spent = 0;
+		int i = 0;
+		for (; i < uploadQueue.size(); i++) {
+			LodNode n = uploadQueue.get(i);
+			Mesh m;
+			synchronized (n) {
+				m = n.pendingMesh;
+				n.pendingMesh = null;
+			}
+			if (m == null || n.removed) {
+				if (m != null) m.free();
+				continue;
+			}
+			if (m.originId != originId || m.dataVersion < n.gpuVersion) {
+				m.free();
+				continue;
+			}
+			long bytes = (long) m.quads * Mesh.QUAD_BYTES;
+			if (spent > 0 && spent + bytes > budget) {
+				// Out of budget this frame: put it back unless a newer one arrived meanwhile.
+				synchronized (n) {
+					if (n.pendingMesh == null) n.pendingMesh = m;
+					else m.free();
+				}
+				break;
+			}
+			if (!place(n, m, cfg)) {
+				synchronized (n) {
+					if (n.pendingMesh == null) n.pendingMesh = m;
+					else m.free();
+				}
+				break;
+			}
+			spent += bytes;
+			m.free();
+		}
+		statUploadsKb = (int) (spent / 1024);
+		// Keep the ones we did not get to (they still hold their pending mesh).
+		List<LodNode> rest = new ArrayList<>(uploadQueue.subList(i, uploadQueue.size()));
+		uploadQueue.clear();
+		for (LodNode n : rest) if (n.pendingMesh != null && !n.removed) uploadQueue.add(n);
+	}
+
+	private boolean place(LodNode n, Mesh m, FarViewConfig cfg) {
+		long bytes = (long) m.quads * Mesh.QUAD_BYTES;
+		long off = -1;
+		if (bytes > 0) {
+			off = allocate(bytes, cfg);
+			if (off < 0) return false;
+			backend.upload(off, m.data);
+		}
+		freeGpu(n);
+		n.gpuOffset = off;
+		n.gpuBytes = bytes;
+		n.meshEmpty = bytes == 0;
+		int start = 0;
+		for (int f = 0; f < 6; f++) {
+			n.faceStart[f] = start;
+			n.faceCount[f] = m.faceCount[f];
+			start += m.faceCount[f];
+		}
+		n.minY = m.minY;
+		n.maxY = m.maxY;
+		n.gpuVersion = m.dataVersion;
+		n.gpuOrigin = m.originId;
+		if (bytes > 0) onGpu.add(n);
+		return true;
+	}
+
+	private long allocate(long bytes, FarViewConfig cfg) {
+		if (arena.size() == 0) {
+			long init = Math.max(cfg.rInitialGpuBytes, Arena.round(bytes) * 4);
+			if (!backend.resizeArena(init, 0)) return -1;
+			arena.grow(init);
+		}
+		long off = arena.alloc(bytes);
+		if (off >= 0) return off;
+		long max = cfg.rMaxGpuBytes;
+		if (arena.size() < max) {
+			long newSize = Math.min(max, Math.max(arena.size() + Arena.round(bytes), arena.size() * 3 / 2));
+			if (backend.resizeArena(newSize, arena.highWater())) {
+				arena.grow(newSize);
+				off = arena.alloc(bytes);
+				if (off >= 0) return off;
+			}
+		}
+		// Full: evict nodes that have not been drawn for a while, oldest first.
+		List<LodNode> victims = new ArrayList<>();
+		for (LodNode o : onGpu) if (frame - o.lastDrawnFrame > 30) victims.add(o);
+		victims.sort((a, b) -> Long.compare(a.lastDrawnFrame, b.lastDrawnFrame));
+		for (LodNode v : victims) {
+			freeGpu(v);
+			v.gpuVersion = -1;
+			off = arena.alloc(bytes);
+			if (off >= 0) return off;
+		}
+		return -1;
+	}
+
+	private void freeGpu(LodNode n) {
+		if (n.gpuOffset >= 0 && n.gpuBytes > 0) {
+			arena.free(n.gpuOffset, n.gpuBytes);
+		}
+		n.gpuOffset = -1;
+		n.gpuBytes = 0;
+		onGpu.remove(n);
+	}
+
+	private void freeEvicted(LodWorld world) {
+		if (world == null) return;
+		for (LodNode n; (n = world.evicted.poll()) != null; ) {
+			freeGpu(n);
+			n.gpuVersion = -1;
+			Mesh m;
+			synchronized (n) {
+				m = n.pendingMesh;
+				n.pendingMesh = null;
+			}
+			if (m != null) m.free();
+		}
+	}
+
+	private void buildCommands(LodWorld world, Camera camera, ClientLevel level, int lodRadius) {
+		Minecraft mc = Minecraft.getInstance();
+		camera.getViewRotationMatrix(viewRot);
+		float aspect = (float) mc.getWindow().getWidth() / Math.max(1, mc.getWindow().getHeight());
+		cullProj.setPerspective((float) Math.toRadians(camera.getFov()) * 1.05f, aspect, 0.05f, lodRadius * 1.5f + 512f);
+		cullProj.mul(viewRot);
+		frustum.set(cullProj);
+
+		// Near to far: lets early depth rejection skip hidden far geometry (Adreno LRZ, desktop early-Z).
+		int n = draw.size();
+		Integer[] order = new Integer[n];
+		double[] dist = new double[n];
+		for (int i = 0; i < n; i++) {
+			order[i] = i;
+			LodNode d = draw.get(i);
+			dist[i] = horizDist(d.level, d.x, d.z);
+		}
+		java.util.Arrays.sort(order, (a, b) -> Double.compare(dist[a], dist[b]));
+
+		int cmd = 0;
+		statDrawn = 0;
+		statCulled = 0;
+		statQuads = 0;
+		batchCount = 0;
+		// Batch order: [current origin, no clip], [current, clip], [previous, no clip], [previous, clip]
+		for (int pass = 0; pass < 4; pass++) {
+			int wantOrigin = pass < 2 ? originId : prevOriginId;
+			boolean wantClip = (pass & 1) == 1;
+			if (wantOrigin < 0) continue;
+			int first = cmd;
+			for (int oi = 0; oi < n; oi++) {
+				int i = order[oi];
+				LodNode d = draw.get(i);
+				if (d.gpuOrigin != wantOrigin || drawClip.get(i) != wantClip) continue;
+				float minX = (float) (d.minBlockX() - camX), minZ = (float) (d.minBlockZ() - camZ);
+				float maxX = minX + d.span(), maxZ = minZ + d.span();
+				float minY = (float) (d.minY - camY), maxY = (float) (d.maxY + 1 - camY);
+				if (!frustum.testAab(minX, minY, minZ, maxX, maxY, maxZ)) {
+					statCulled++;
+					continue;
+				}
+				d.lastDrawnFrame = frame;
+				statDrawn++;
+				boolean[] vis = {
+					maxY > 0,          // DOWN faces are visible from below
+					minY < 0,          // UP faces visible from above
+					maxZ > 0,          // NORTH (-Z) faces visible when camera is at smaller z
+					minZ < 0,          // SOUTH
+					maxX > 0,          // WEST
+					minX < 0           // EAST
+				};
+				int base = (int) (d.gpuOffset / Mesh.QUAD_BYTES);
+				int runFirst = -1, runCount = 0;
+				for (int f = 0; f < 6; f++) {
+					int c = d.faceCount[f];
+					if (c == 0 || !vis[f]) continue;
+					int fi = base + d.faceStart[f];
+					statQuads += c;
+					if (runFirst >= 0 && runFirst + runCount == fi) {
+						runCount += c;
+					} else {
+						if (runFirst >= 0) cmd = addCommand(cmd, runFirst, runCount);
+						runFirst = fi;
+						runCount = c;
+					}
+				}
+				if (runFirst >= 0) cmd = addCommand(cmd, runFirst, runCount);
+			}
+			if (cmd > first) {
+				RenderBackend.Batch b = batches[batchCount];
+				b.uniformSlot = batchCount;
+				b.clip = wantClip;
+				b.firstCommand = first;
+				b.commandCount = cmd - first;
+				writeUniforms(batchCount, pass < 2 ? originX : prevOriginX, pass < 2 ? originZ : prevOriginZ, level);
+				batchCount++;
+			}
+		}
+		statCommands = cmd;
+		if (batchCount == 0) return;
+
+		commands.clear();
+		for (int i = 0; i < cmd * 4; i++) commands.putInt(cmdArray[i]);
+		commands.flip();
+		uniforms.position(0).limit(batchCount * RenderBackend.UNIFORM_SLOT);
+		backend.prepareFrame(uniforms, batchCount, commands, cmd);
+	}
+
+	private int addCommand(int cmd, int firstInstance, int count) {
+		if ((cmd + 1) * 4 > cmdArray.length) {
+			cmdArray = java.util.Arrays.copyOf(cmdArray, cmdArray.length * 2);
+			MemoryUtil.memFree(commands);
+			commands = MemoryUtil.memAlloc(cmdArray.length * 4);
+		}
+		int o = cmd * 4;
+		cmdArray[o] = 4;
+		cmdArray[o + 1] = count;
+		cmdArray[o + 2] = 0;
+		cmdArray[o + 3] = firstInstance;
+		return cmd + 1;
+	}
+
+	private void writeUniforms(int slot, int ox, int oz, ClientLevel level) {
+		int base = slot * RenderBackend.UNIFORM_SLOT;
+		viewRot.get(base, uniforms);
+		uniforms.putFloat(base + 64, (float) (ox - camX));
+		uniforms.putFloat(base + 68, (float) -camY);
+		uniforms.putFloat(base + 72, (float) (oz - camZ));
+		uniforms.putFloat(base + 76, clipRadius);
+		boolean sky = level.dimensionType().hasSkyLight();
+		float day = sky ? Math.clamp(1.0f - level.getSkyDarken() / 12.0f, 0.12f, 1.0f) : 0.0f;
+		float ambient = sky ? 0.06f : (level.dimensionType().hasCeiling() ? 0.32f : 0.45f);
+		uniforms.putFloat(base + 80, day);
+		uniforms.putFloat(base + 84, ambient);
+		uniforms.putFloat(base + 88, 0.0f);
+		// Push LOD geometry 0.02% further from the eye: same screen position, slightly deeper, so real
+		// terrain always wins depth ties where both overlap.
+		uniforms.putFloat(base + 92, 1.0002f);
+	}
+
+	/** Called from the version hook inside (or right after) the opaque terrain pass. */
+	public void draw(Object pass) {
+		if (!active || batchCount == 0) return;
+		backend.draw(pass, batches, batchCount, cmdArray);
+	}
+
+	public void reset() {
+		for (LodNode n : new ArrayList<>(onGpu)) {
+			freeGpu(n);
+			n.gpuVersion = -1;
+		}
+		onGpu.clear();
+		uploadQueue.clear();
+		arena.reset();
+		originX = Integer.MIN_VALUE;
+		prevOriginId = -1;
+		active = false;
+		batchCount = 0;
+	}
+
+	public void close() {
+		reset();
+		backend.close();
+		MemoryUtil.memFree(uniforms);
+		MemoryUtil.memFree(commands);
+	}
+}

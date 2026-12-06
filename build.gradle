@@ -1,0 +1,66 @@
+plugins {
+	id 'net.fabricmc.fabric-loom' version "${loom_version}"
+}
+
+// Build for one game version at a time:
+//   ./gradlew build            -> 26.3 (default, see gradle.properties)
+//   ./gradlew build -Pmc=26.2  -> 26.2
+def mcVersion = project.property('mc').toString()
+def fabricApiVersions = [ '26.3': '0.169.0+26.3', '26.2': '0.161.1+26.2' ]
+def fabricApi = fabricApiVersions[mcVersion]
+if (fabricApi == null) {
+	throw new GradleException("Unsupported Minecraft version '${mcVersion}'. Supported: ${fabricApiVersions.keySet()}")
+}
+
+version = "${project.mod_version}+mc${mcVersion}"
+group = project.maven_group
+base { archivesName = 'farview' }
+
+loom {
+	splitEnvironmentSourceSets()
+	mods {
+		"farview" {
+			sourceSet sourceSets.main
+			sourceSet sourceSets.client
+		}
+	}
+}
+
+// Version-specific glue (GPU backend + mixins whose targets differ) lives in src/v<mc>/.
+def verDir = "src/v" + mcVersion.replace('.', '_')
+sourceSets {
+	client {
+		java { srcDir "${verDir}/java" }
+		resources { srcDir "${verDir}/resources" }
+	}
+}
+
+dependencies {
+	minecraft "com.mojang:minecraft:${mcVersion}"
+	implementation "net.fabricmc:fabric-loader:${project.loader_version}"
+	implementation "net.fabricmc.fabric-api:fabric-api:${fabricApi}"
+}
+
+processResources {
+	def props = [version: project.version, mc: mcVersion]
+	inputs.properties props
+	filesMatching("fabric.mod.json") { expand props }
+}
+
+processClientResources {
+	def props = [version: project.version, mc: mcVersion]
+	inputs.properties props
+	filesMatching("fabric.mod.json") { expand props }
+}
+
+tasks.withType(JavaCompile).configureEach {
+	it.options.release = 25
+	it.options.encoding = 'UTF-8'
+}
+
+java {
+	sourceCompatibility = JavaVersion.VERSION_25
+	targetCompatibility = JavaVersion.VERSION_25
+}
+
+jar { from("LICENSE") { rename { "${it}_farview" } } }

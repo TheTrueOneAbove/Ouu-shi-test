@@ -1,0 +1,10 @@
+{
+  "required": true,
+  "package": "dev.farview.v.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "ChunkSectionsToRenderMixin",
+    "LevelRendererMixin"
+  ],
+  "injectors": { "defaultRequire": 1 }
+}
