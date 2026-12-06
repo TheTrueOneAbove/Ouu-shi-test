@@ -36,6 +36,8 @@ public final class FarView {
 
 	public static void init() {
 		config = FarViewConfig.load();
+		// Resolve now from the CPU-side profile; refined once the GPU is known (first rendered frame).
+		config.resolve(DeviceProfile.get());
 		LOG.info("FarView starting on {}", DeviceProfile.get());
 	}
 
