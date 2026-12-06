@@ -1,7 +1,11 @@
 package dev.farview.mixin;
 
 import dev.farview.FarView;
+import net.minecraft.client.Camera;
+import net.minecraft.client.DeltaTracker;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.fog.FogData;
+import net.minecraft.world.level.material.FogType;
 import net.minecraft.client.renderer.fog.FogRenderer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
@@ -12,7 +16,8 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 @Mixin(FogRenderer.class)
 public abstract class FogRendererMixin {
 	@Inject(method = "setupFog", at = @At("RETURN"))
-	private void farview$extendFog(CallbackInfoReturnable<FogData> cir) {
+	private void farview$extendFog(Camera camera, int renderDistanceInChunks, DeltaTracker deltaTracker, float darken,
+								   ClientLevel level, CallbackInfoReturnable<FogData> cir) {
 		float end = FarView.fogEndBlocks();
 		if (end <= 0) return;
 		FogData fog = cir.getReturnValue();
@@ -23,6 +28,13 @@ public abstract class FogRendererMixin {
 			fog.renderDistanceEnd = end;
 			// Atmospheric sky fog is clamped to the vanilla render distance; let it reach the LOD horizon.
 			if (fog.skyEnd >= vanillaEnd - 0.5F) fog.skyEnd = end;
+			// Open-air haze ends at ~1024 blocks by default, which would hide distant LODs entirely. Stretch it
+			// in proportion to the LOD distance; thick fogs (water, lava, blindness, nether) stay untouched.
+			if (camera.getFluidInCamera() == FogType.NONE && fog.environmentalEnd > 160.0F && end > 1024.0F) {
+				float k = end / 1024.0F;
+				fog.environmentalStart *= k;
+				fog.environmentalEnd *= k;
+			}
 		}
 	}
 }
