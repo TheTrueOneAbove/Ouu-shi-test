@@ -1,0 +1,11 @@
+{
+  "required": true,
+  "package": "dev.farview.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "CameraMixin",
+    "FogRendererMixin",
+    "SpriteContentsAccessor"
+  ],
+  "injectors": { "defaultRequire": 1 }
+}

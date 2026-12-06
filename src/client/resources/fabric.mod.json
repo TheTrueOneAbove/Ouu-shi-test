@@ -1,0 +1,26 @@
+{
+  "schemaVersion": 1,
+  "id": "farview",
+  "version": "${version}",
+  "name": "FarView",
+  "description": "Fast level-of-detail terrain far beyond the vanilla render distance. Instanced quad renderer on the game's own GPU API (OpenGL and Vulkan), fast multithreaded LOD generator, tuned for phones (Snapdragon 8 Elite) and PCs.",
+  "authors": ["FarView contributors"],
+  "environment": "client",
+  "entrypoints": {
+    "client": ["dev.farview.client.FarViewClient"]
+  },
+  "mixins": [
+    { "config": "farview.mixins.json", "environment": "client" },
+    { "config": "farview.v.mixins.json", "environment": "client" }
+  ],
+  "depends": {
+    "fabricloader": ">=0.19.5",
+    "fabric-api": "*",
+    "minecraft": "~${mc}",
+    "java": ">=25"
+  },
+  "breaks": {
+    "distanthorizons": "*",
+    "voxy": "*"
+  }
+}

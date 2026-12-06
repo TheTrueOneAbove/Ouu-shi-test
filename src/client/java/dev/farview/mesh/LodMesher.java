@@ -1,0 +1,205 @@
+package dev.farview.mesh;
+
+import dev.farview.core.NodeData;
+import dev.farview.core.NodeKey;
+import dev.farview.core.Seg;
+import java.nio.ByteBuffer;
+import org.lwjgl.system.MemoryUtil;
+
+/**
+ * Builds GPU quads for one node.
+ *
+ * <p>Quad record, 16 bytes, read as a per-instance vertex attribute (the vertex shader expands each quad
+ * into 4 corners from gl_VertexID, so there is no per-vertex data and no index buffer):
+ * <pre>
+ *   short x, y, z   min corner; x/z in column units of the node's level, relative to the render origin
+ *   short meta      face(3) | level(4) | skyLight(4) | blockLight(4)
+ *   ushort w, h     size: w along the face's horizontal axis (columns), h along its second axis
+ *                   (columns for up/down faces, blocks for side faces)
+ *   rgba8 colour
+ * </pre>
+ * Faces are grouped DOWN, UP, NORTH, SOUTH, WEST, EAST so the renderer can skip whole groups that face
+ * away from the camera.
+ */
+public final class LodMesher {
+	public static final int DOWN = 0, UP = 1, NORTH = 2, SOUTH = 3, WEST = 4, EAST = 5;
+
+	private LodMesher() {}
+
+	/** Growable quad lists, one per face, reused per thread. */
+	private static final class Lists {
+		final long[][] a = new long[6][];
+		final long[][] b = new long[6][];
+		final int[] n = new int[6];
+
+		Lists() {
+			for (int i = 0; i < 6; i++) {
+				a[i] = new long[1024];
+				b[i] = new long[1024];
+			}
+		}
+
+		void add(int face, long first, long second) {
+			int i = n[face];
+			if (i == a[face].length) {
+				a[face] = java.util.Arrays.copyOf(a[face], i * 2);
+				b[face] = java.util.Arrays.copyOf(b[face], i * 2);
+			}
+			a[face][i] = first;
+			b[face][i] = second;
+			n[face] = i + 1;
+		}
+	}
+
+	private static final ThreadLocal<Lists> LISTS = ThreadLocal.withInitial(Lists::new);
+	private static final ThreadLocal<long[]> TOPKEY = ThreadLocal.withInitial(() -> new long[NodeData.COLUMNS]);
+	private static final ThreadLocal<boolean[]> USED = ThreadLocal.withInitial(() -> new boolean[NodeData.COLUMNS]);
+
+	/**
+	 * @param nb neighbours at the same level: index 0 = north (z-1), 1 = south (z+1), 2 = west (x-1), 3 = east (x+1);
+	 *           null when not loaded
+	 * @param originX render origin in blocks (multiple of the coarsest node span)
+	 */
+	public static Mesh build(NodeData d, NodeData[] nb, int level, int nodeX, int nodeZ, int originX, int originZ,
+							 int worldMinY, int dataVersion, int originId) {
+		Lists L = LISTS.get();
+		java.util.Arrays.fill(L.n, 0);
+		int unitX = nodeX * 32 - (originX >> level);
+		int unitZ = nodeZ * 32 - (originZ >> level);
+		int skirt = Math.max(4, 2 << level);
+		int lvlBits = (level & 15) << 3;
+
+		// ---- Up faces of each column's topmost segment: greedy rectangles ----
+		long[] key = TOPKEY.get();
+		boolean[] used = USED.get();
+		for (int c = 0; c < NodeData.COLUMNS; c++) {
+			used[c] = false;
+			int s = d.start(c);
+			if (s == d.end(c)) { key[c] = 0; continue; }
+			long seg = d.seg(s);
+			// key: top y + colour + light, with bit 63 set so an empty column (0) never matches.
+			key[c] = (1L << 63) | (seg & 0x00FF_FFFF_FFFF_FFFL & ~(0xFFFL << 12)) ;
+		}
+		for (int z = 0; z < 32; z++) {
+			for (int x = 0; x < 32; x++) {
+				int c = (z << 5) | x;
+				long k = key[c];
+				if (k == 0 || used[c]) continue;
+				int w = 1;
+				while (x + w < 32 && !used[c + w] && key[c + w] == k) w++;
+				int h = 1;
+				outer:
+				while (z + h < 32) {
+					int row = ((z + h) << 5) | x;
+					for (int i = 0; i < w; i++) if (used[row + i] || key[row + i] != k) break outer;
+					h++;
+				}
+				for (int dz = 0; dz < h; dz++) for (int dx = 0; dx < w; dx++) used[((z + dz) << 5) | (x + dx)] = true;
+				long seg = d.seg(d.start(c));
+				quad(L, UP, unitX + x, Seg.top(seg) + 1, unitZ + z, lvlBits, seg, w, h);
+			}
+		}
+
+		// ---- Everything else per column ----
+		for (int z = 0; z < 32; z++) {
+			for (int x = 0; x < 32; x++) {
+				int c = (z << 5) | x;
+				int s = d.start(c), e = d.end(c);
+				for (int i = s; i < e; i++) {
+					long seg = d.seg(i);
+					int top = Seg.top(seg), bottom = Seg.bottom(seg);
+					// Up face of lower segments (topmost handled by the greedy pass).
+					if (i > s && Seg.bottom(d.seg(i - 1)) > top + 1) {
+						quad(L, UP, unitX + x, top + 1, unitZ + z, lvlBits, seg, 1, 1);
+					}
+					// Down face, unless resting on the next segment or the world floor.
+					boolean floor = i + 1 < e ? Seg.top(d.seg(i + 1)) >= bottom - 1 : bottom <= worldMinY;
+					if (!floor) quad(L, DOWN, unitX + x, bottom, unitZ + z, lvlBits, seg, 1, 1);
+
+					// Sides.
+					side(L, NORTH, seg, top, bottom, d, nb[0], x, z - 1, unitX + x, unitZ + z, lvlBits, skirt);
+					side(L, SOUTH, seg, top, bottom, d, nb[1], x, z + 1, unitX + x, unitZ + z + 1, lvlBits, skirt);
+					side(L, WEST, seg, top, bottom, d, nb[2], x - 1, z, unitX + x, unitZ + z, lvlBits, skirt);
+					side(L, EAST, seg, top, bottom, d, nb[3], x + 1, z, unitX + x + 1, unitZ + z, lvlBits, skirt);
+				}
+			}
+		}
+
+		int total = 0;
+		for (int f = 0; f < 6; f++) total += L.n[f];
+		int[] counts = L.n.clone();
+		ByteBuffer buf = null;
+		if (total > 0) {
+			buf = MemoryUtil.memAlloc(total * Mesh.QUAD_BYTES);
+			for (int f = 0; f < 6; f++) {
+				long[] fa = L.a[f], fb = L.b[f];
+				for (int i = 0, n = L.n[f]; i < n; i++) {
+					buf.putLong(fa[i]);
+					buf.putLong(fb[i]);
+				}
+			}
+			buf.flip();
+		}
+		return new Mesh(buf, counts, total, dataVersion, originId, d.minY, d.maxY);
+	}
+
+	/**
+	 * Emit the parts of [bottom, top] on one side of a column that the neighbouring column does not cover.
+	 * At node borders a short skirt is always kept so that neighbours drawn at a different LOD level never
+	 * leave cracks.
+	 */
+	private static void side(Lists L, int face, long seg, int top, int bottom, NodeData self, NodeData other,
+							 int nx, int nz, int qx, int qz, int lvlBits, int skirt) {
+		NodeData src;
+		boolean border = nx < 0 || nx > 31 || nz < 0 || nz > 31;
+		if (border) {
+			src = other;
+			nx &= 31;
+			nz &= 31;
+		} else {
+			src = self;
+		}
+		if (src == null || !src.known(NodeData.idx(nx, nz))) {
+			// Unknown neighbour: emit a skirt rather than a full-height wall.
+			int b = Math.max(bottom, top - skirt);
+			sideQuad(L, face, seg, b, top, qx, qz, lvlBits);
+			return;
+		}
+		int nc = NodeData.idx(nx, nz);
+		int curTop = top;
+		for (int i = src.start(nc), e = src.end(nc); i < e && curTop >= bottom; i++) {
+			long o = src.seg(i);
+			int ot = Seg.top(o), ob = Seg.bottom(o);
+			if (ob > curTop) continue;
+			if (ot < bottom) break;
+			if (ot < curTop) sideQuad(L, face, seg, Math.max(ot + 1, bottom), curTop, qx, qz, lvlBits);
+			curTop = Math.min(curTop, ob - 1);
+		}
+		if (curTop >= bottom) sideQuad(L, face, seg, bottom, curTop, qx, qz, lvlBits);
+		else if (border && top - skirt > bottom) {
+			// Fully covered at a node border: still drop a small skirt against LOD-level cracks.
+			sideQuad(L, face, seg, Math.max(bottom, top - skirt), top, qx, qz, lvlBits);
+		}
+	}
+
+	private static void sideQuad(Lists L, int face, long seg, int from, int to, int qx, int qz, int lvlBits) {
+		if (to < from) return;
+		quad(L, face, qx, from, qz, lvlBits, seg, 1, to - from + 1);
+	}
+
+	private static void quad(Lists L, int face, int x, int y, int z, int lvlBits, long seg, int w, int h) {
+		int meta = face | lvlBits | (Seg.sky(seg) << 7) | (Seg.block(seg) << 11);
+		long first = (x & 0xFFFFL) | ((long) (y & 0xFFFF) << 16) | ((long) (z & 0xFFFF) << 32) | ((long) (meta & 0xFFFF) << 48);
+		int rgb = Seg.rgb(seg);
+		// RGBA8 in memory order R, G, B, A (little-endian int: A<<24 | B<<16 | G<<8 | R).
+		int rgba = ((rgb >>> 16) & 0xFF) | (rgb & 0xFF00) | ((rgb & 0xFF) << 16) | (Seg.mat(seg) << 24);
+		long second = (w & 0xFFFFL) | ((long) (h & 0xFFFF) << 16) | ((long) rgba << 32);
+		L.add(face, first, second);
+	}
+
+	/** Render origin used for quad coordinates: snapped to the coarsest node grid. */
+	public static int snapOrigin(double camera) {
+		int grid = NodeKey.span(NodeKey.MAX_LEVEL);
+		return (int) Math.round(camera / grid) * grid;
+	}
+}

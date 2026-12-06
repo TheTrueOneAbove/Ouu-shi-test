@@ -1,0 +1,85 @@
+package dev.farview.client;
+
+import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.argument;
+import static net.fabricmc.fabric.api.client.command.v2.ClientCommands.literal;
+
+import com.mojang.brigadier.arguments.IntegerArgumentType;
+import com.mojang.brigadier.context.CommandContext;
+import dev.farview.FarView;
+import dev.farview.config.FarViewConfig;
+import dev.farview.core.LodWorld;
+import dev.farview.platform.DeviceProfile;
+import dev.farview.render.LodRenderer;
+import dev.farview.work.Workers;
+import net.fabricmc.api.ClientModInitializer;
+import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.minecraft.network.chat.Component;
+
+public final class FarViewClient implements ClientModInitializer {
+	@Override
+	public void onInitializeClient() {
+		FarView.init();
+		ClientChunkEvents.CHUNK_LOAD.register(FarView::onChunkLoad);
+		ClientChunkEvents.CHUNK_UNLOAD.register(FarView::onChunkUnload);
+		ClientTickEvents.END_CLIENT_TICK.register(mc -> FarView.tick());
+		ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> FarView.shutdown());
+		ClientCommandRegistrationCallback.EVENT.register((dispatcher, ctx) -> dispatcher.register(
+			literal("farview")
+				.executes(FarViewClient::stats)
+				.then(literal("stats").executes(FarViewClient::stats))
+				.then(literal("reload").executes(c -> {
+					FarView.reloadConfig();
+					return say(c, "Config reloaded from " + FarViewConfig.path());
+				}))
+				.then(literal("toggle").executes(c -> {
+					FarViewConfig cfg = FarView.config();
+					cfg.enabled = !cfg.enabled;
+					cfg.save();
+					FarView.reloadConfig();
+					return say(c, "LODs " + (cfg.enabled ? "enabled" : "disabled"));
+				}))
+				.then(literal("distance").then(argument("chunks", IntegerArgumentType.integer(16, 1024)).executes(c -> {
+					FarViewConfig cfg = FarView.config();
+					cfg.lodDistanceChunks = IntegerArgumentType.getInteger(c, "chunks");
+					cfg.save();
+					FarView.reloadConfig();
+					return say(c, "LOD distance set to " + cfg.lodDistanceChunks + " chunks");
+				})))
+				.then(literal("purge").executes(c -> {
+					FarView.purge();
+					return say(c, "Stored LODs for this dimension deleted; regenerating");
+				}))));
+	}
+
+	private static int say(CommandContext<FabricClientCommandSource> c, String msg) {
+		c.getSource().sendFeedback(Component.literal("[FarView] " + msg));
+		return 1;
+	}
+
+	private static int stats(CommandContext<FabricClientCommandSource> c) {
+		FarViewConfig cfg = FarView.config();
+		LodWorld w = FarView.world();
+		LodRenderer r = FarView.renderer();
+		Workers wk = FarView.workers();
+		say(c, "device " + DeviceProfile.get() + ", enabled " + cfg.enabled + ", radius " + (cfg.rLodDistanceBlocks / 16) + " chunks");
+		if (r != null) {
+			say(c, String.format("gpu %s (%s), arena %.1f/%.1f MB, drawn %d nodes, culled %d, %d draws, %.2fM quads, upload %d KB/frame",
+				r.backend().deviceName(), r.backend().backendName(),
+				r.arena().used() / 1048576.0, r.arena().size() / 1048576.0,
+				r.statDrawn, r.statCulled, r.statCommands, r.statQuads / 1e6, r.statUploadsKb));
+		}
+		if (w != null) {
+			long gen = w.generatedNodes.get();
+			say(c, String.format("nodes %d, generated %d (%.2f ms avg), chunks ingested %d, meshed %d, generator %s",
+				w.nodeCount(), gen, gen > 0 ? w.genNanos.get() / 1e6 / gen : 0.0, w.ingestedChunks.get(),
+				w.meshedNodes.get(), w.hasGenerator() ? "on" : "off"));
+		}
+		if (wk != null) say(c, "workers " + wk.threads() + ", busy " + wk.active() + ", queued " + wk.queued()
+			+ String.format(", frame %.1f ms", FarView.frameTimeMs()));
+		return 1;
+	}
+}
