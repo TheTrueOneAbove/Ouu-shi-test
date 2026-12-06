@@ -117,10 +117,10 @@ public final class LodMesher {
 					if (!floor) quad(L, DOWN, unitX + x, bottom, unitZ + z, lvlBits, seg, 1, 1);
 
 					// Sides.
-					side(L, NORTH, seg, top, bottom, d, nb[0], x, z - 1, unitX + x, unitZ + z, lvlBits, skirt);
-					side(L, SOUTH, seg, top, bottom, d, nb[1], x, z + 1, unitX + x, unitZ + z + 1, lvlBits, skirt);
-					side(L, WEST, seg, top, bottom, d, nb[2], x - 1, z, unitX + x, unitZ + z, lvlBits, skirt);
-					side(L, EAST, seg, top, bottom, d, nb[3], x + 1, z, unitX + x + 1, unitZ + z, lvlBits, skirt);
+					side(L, NORTH, seg, top, bottom, d, nb[0], x, z - 1, unitX + x, unitZ + z, lvlBits, skirt, i == s);
+					side(L, SOUTH, seg, top, bottom, d, nb[1], x, z + 1, unitX + x, unitZ + z + 1, lvlBits, skirt, i == s);
+					side(L, WEST, seg, top, bottom, d, nb[2], x - 1, z, unitX + x, unitZ + z, lvlBits, skirt, i == s);
+					side(L, EAST, seg, top, bottom, d, nb[3], x + 1, z, unitX + x + 1, unitZ + z, lvlBits, skirt, i == s);
 				}
 			}
 		}
@@ -149,7 +149,7 @@ public final class LodMesher {
 	 * leave cracks.
 	 */
 	private static void side(Lists L, int face, long seg, int top, int bottom, NodeData self, NodeData other,
-							 int nx, int nz, int qx, int qz, int lvlBits, int skirt) {
+							 int nx, int nz, int qx, int qz, int lvlBits, int skirt, boolean topmost) {
 		NodeData src;
 		boolean border = nx < 0 || nx > 31 || nz < 0 || nz > 31;
 		if (border) {
@@ -176,9 +176,10 @@ public final class LodMesher {
 			curTop = Math.min(curTop, ob - 1);
 		}
 		if (curTop >= bottom) sideQuad(L, face, seg, bottom, curTop, qx, qz, lvlBits);
-		else if (border && top - skirt > bottom) {
-			// Fully covered at a node border: still drop a small skirt against LOD-level cracks.
-			sideQuad(L, face, seg, Math.max(bottom, top - skirt), top, qx, qz, lvlBits);
+		else if (border && topmost) {
+			// Fully covered at a node border: still drop a short skirt (in the surface colour, reaching below a
+			// thin cap) so neighbours drawn at a different LOD level never show cracks.
+			sideQuad(L, face, seg, top - skirt, top, qx, qz, lvlBits);
 		}
 	}
 

@@ -122,19 +122,25 @@ public final class Columns {
 		return m == Seg.MAT_WATER;
 	}
 
-	/** Reduce a top-down sorted column to at most maxSegs segments by filling the smallest gaps. */
+	/**
+	 * Reduce a top-down sorted column to at most maxSegs segments by filling the smallest gaps. A surface
+	 * cap (grass, sand, snow) is merged into its body last, and then keeps its colour, so distant terrain
+	 * keeps the colour you would see from above.
+	 */
 	public static long[] limit(long[] col, int maxSegs) {
 		int n = col.length;
 		if (n <= maxSegs) return col;
 		long[] c = col.clone();
 		while (n > maxSegs) {
-			int best = 0, bestGap = Integer.MAX_VALUE;
+			int best = 0;
+			long bestScore = Long.MAX_VALUE;
 			for (int i = 0; i + 1 < n; i++) {
-				int g = Seg.bottom(c[i]) - Seg.top(c[i + 1]);
-				if (g < bestGap) { bestGap = g; best = i; }
+				long score = (long) Seg.bottom(c[i]) - Seg.top(c[i + 1]);
+				if (Seg.cap(c[i])) score += 1L << 32;
+				if (score < bestScore) { bestScore = score; best = i; }
 			}
 			long up = c[best], lo = c[best + 1];
-			long keep = Seg.height(up) >= Seg.height(lo) ? up : lo;
+			long keep = Seg.cap(up) ? up : (Seg.height(up) >= Seg.height(lo) ? up : lo);
 			long merged = Seg.withRange(keep, Seg.top(up), Seg.bottom(lo));
 			merged = Seg.withLight(merged, Math.max(Seg.sky(up), Seg.sky(lo)), Math.max(Seg.block(up), Seg.block(lo)));
 			c[best] = Seg.withCap(merged, false);
