@@ -96,7 +96,19 @@ public final class LodRenderer {
 		updateOrigin(world);
 
 		int lodRadius = cfg.rLodDistanceBlocks;
-		int detail = cfg.rDetailDistance;
+		// Zooming in (Zoomify, OptiFine zoom, ...) narrows the FOV: terrain gets that much bigger on screen, so
+		// it needs that much more detail, like Distant Horizons does. Distances are scaled, not the settings.
+		double baseFov = Math.max(30, mc.options.fov().get());
+		zoom = Math.clamp(Math.tan(Math.toRadians(camera.getFov()) / 2) / Math.tan(Math.toRadians(baseFov) / 2), 0.03, 1.0);
+		if (zoom > 0.97 || !cfg.zoomDetail) zoom = 1.0;
+		fwdX = camera.forwardVector().x();
+		fwdZ = camera.forwardVector().z();
+		double fl = Math.hypot(fwdX, fwdZ);
+		fwdX = fl < 1e-4 ? 0 : fwdX / fl;
+		fwdZ = fl < 1e-4 ? 0 : fwdZ / fl;
+		double aspect = (double) mc.getWindow().getWidth() / Math.max(1, mc.getWindow().getHeight());
+		halfView = Math.atan(Math.tan(Math.toRadians(camera.getFov()) / 2) * aspect) + 0.2;
+		double detail = cfg.rDetailDistance / zoom;
 		clipRadius = Math.max(0, (mc.options.getEffectiveRenderDistance() - 1) * 16);
 
 		// ---- Select nodes ----
@@ -190,11 +202,25 @@ public final class LodRenderer {
 	private int minLevel;
 
 	/** Nodes of this level split into finer children closer than this (blocks). Set by the detail drop-off. */
-	private double splitDistance(int level, int detail) {
+	private double splitDistance(int level, double detail) {
 		return detail * Math.pow(growth, level - 1);
 	}
 
-	private void select(LodWorld world, int level, int x, int z, int lodRadius, int detail) {
+	private double zoom = 1.0, fwdX, fwdZ, halfView = 3.2;
+
+	/** While zoomed: is this area out of the horizontal view cone (so it can stay coarse)? */
+	private boolean outOfView(int level, int x, int z) {
+		int span = NodeKey.span(level);
+		double dx = (x + 0.5) * span - camX, dz = (z + 0.5) * span - camZ;
+		double d = Math.hypot(dx, dz);
+		double rad = span * 0.75;
+		if (d <= rad * 2) return false;
+		double cos = (dx * fwdX + dz * fwdZ) / d;
+		double ang = Math.acos(Math.clamp(cos, -1, 1));
+		return ang > halfView + Math.asin(Math.min(1, rad / d));
+	}
+
+	private void select(LodWorld world, int level, int x, int z, int lodRadius, double detail) {
 		if (covered(level, x, z, lodRadius)) return;
 		double dist = horizDist(level, x, z);
 		long key = NodeKey.of(level, x, z);
@@ -204,7 +230,7 @@ public final class LodRenderer {
 		// Hysteresis: once split, a node only merges back 15% further out, so walking along the boundary does
 		// not make terrain pop back and forth between two detail levels every few steps.
 		double limit = splitDistance(level, detail) * (n.wasSplit ? 1.15 : 1.0);
-		boolean split = level > minLevel && dist < limit;
+		boolean split = level > minLevel && dist < limit && !(zoom < 0.85 && outOfView(level, x, z));
 		n.wasSplit = split;
 		if (split) {
 			boolean ready = true;

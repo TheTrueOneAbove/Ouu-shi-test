@@ -44,8 +44,15 @@ public final class FarViewConfig {
 	 * empty = from the preset. Higher keeps fine detail further away.
 	 */
 	public String dropoff = "";
+	/**
+	 * How closely unexplored terrain is sampled: FAST, BALANCED or FINE; empty = from the preset. FINE reads the
+	 * world generator for every block near you, so generated LODs match real terrain much more closely.
+	 */
+	public String generationDetail = "";
 	/** Finest horizontal LOD resolution in blocks: 1, 2, 4, 8 or 16; -1 = from the preset. */
 	public int horizontalResolution = -1;
+	/** More LOD detail while zoomed in (Zoomify, OptiFine zoom, ...), like Distant Horizons. */
+	public boolean zoomDetail = true;
 	/** Extend fog to the LOD distance instead of the vanilla render distance. */
 	public boolean extendFog = true;
 	/** Pause background work while frame times are above this many ms (0 = never). */
@@ -73,7 +80,7 @@ public final class FarViewConfig {
 	/** Finest LOD level drawn: 2^level blocks per column. */
 	public transient int rMinLevel;
 	public transient int rThrottleMs;
-	public transient int rGenSamplesStep;
+	public transient GenDetail rGenDetail;
 	public transient Quality rQuality;
 	public transient float rTextureStrength;
 	public transient float rShading;
@@ -82,18 +89,19 @@ public final class FarViewConfig {
 
 	/** Visual presets. AUTO uses the device profile. */
 	public enum Quality {
-		AUTO("Auto (device)", 0, 0, null, null, 1, -1, -1),
-		LOW("Low", 64, 96, VerticalQuality.LOW, Dropoff.LOW, 2, 0, 0),
-		MEDIUM("Medium", 128, 160, VerticalQuality.MEDIUM, Dropoff.MEDIUM, 1, 100, 70),
-		HIGH("High", 256, 256, VerticalQuality.HIGH, Dropoff.HIGH, 1, 100, 100),
-		EXTREME("Extreme", 512, 384, VerticalQuality.EXTREME, Dropoff.EXTREME, 1, 100, 100);
+		AUTO("Auto (device)", 0, 0, null, null, 1, -1, -1, 1),
+		LOW("Low", 64, 96, VerticalQuality.LOW, Dropoff.LOW, 2, 0, 0, 0),
+		MEDIUM("Medium", 128, 192, VerticalQuality.MEDIUM, Dropoff.MEDIUM, 1, 100, 70, 1),
+		HIGH("High", 256, 320, VerticalQuality.HIGH, Dropoff.HIGH, 1, 100, 100, 2),
+		EXTREME("Extreme", 512, 512, VerticalQuality.EXTREME, Dropoff.EXTREME, 1, 100, 100, 2);
 
 		public final String label;
-		final int chunks, detail, hres, texture, shading;
+		final int chunks, detail, hres, texture, shading, gen;
 		final VerticalQuality vertical;
 		final Dropoff dropoff;
 
-		Quality(String label, int chunks, int detail, VerticalQuality vertical, Dropoff dropoff, int hres, int texture, int shading) {
+		Quality(String label, int chunks, int detail, VerticalQuality vertical, Dropoff dropoff, int hres, int texture, int shading, int gen) {
+			this.gen = gen;
 			this.label = label;
 			this.chunks = chunks;
 			this.detail = detail;
@@ -138,6 +146,29 @@ public final class FarViewConfig {
 		}
 	}
 
+	/** How closely generated (unexplored) terrain is sampled. */
+	public enum GenDetail {
+		FAST("Fast"), BALANCED("Balanced"), FINE("Fine");
+
+		public final String label;
+
+		GenDetail(String label) { this.label = label; }
+
+		/** Sample spacing in columns for a LOD level (columns are 2^level blocks wide). */
+		public int step(int level) {
+			return switch (this) {
+				case FINE -> level <= 1 ? 1 : (level <= 3 ? 2 : 4);
+				case BALANCED -> level <= 3 ? 2 : 4;
+				case FAST -> level <= 1 ? 2 : 4;
+			};
+		}
+
+		public static GenDetail parse(String s, GenDetail def) {
+			if (s != null) for (GenDetail d : values()) if (d.name().equalsIgnoreCase(s.trim())) return d;
+			return def;
+		}
+	}
+
 	/** How fast detail falls off with distance, like Distant Horizons' horizontal quality. */
 	public enum Dropoff {
 		LOWEST("Lowest", 1.5), LOW("Low", 1.75), MEDIUM("Medium", 2.0), HIGH("High", 2.4), EXTREME("Extreme", 2.9);
@@ -160,7 +191,7 @@ public final class FarViewConfig {
 	/** True when a visual setting overrides the preset. */
 	public boolean customized() {
 		return lodDistanceChunks > 0 || detailDistance > 0 || lodTexture >= 0 || shading >= 0
-			|| !verticalQuality.isEmpty() || !dropoff.isEmpty() || horizontalResolution > 0;
+			|| !generationDetail.isEmpty() || !verticalQuality.isEmpty() || !dropoff.isEmpty() || horizontalResolution > 0;
 	}
 
 	/** Select a preset: visual settings go back to following it. */
@@ -172,6 +203,7 @@ public final class FarViewConfig {
 		shading = -1;
 		verticalQuality = "";
 		dropoff = "";
+		generationDetail = "";
 		horizontalResolution = -1;
 	}
 
@@ -214,16 +246,16 @@ public final class FarViewConfig {
 			case SNAPDRAGON_8_ELITE -> {
 				// 2 prime Oryon cores + 6 performance cores. Keep the prime cores free for the render and
 				// server threads; 3 workers at low priority keeps sustained clocks without thermal throttling.
-				chunks = 128; detail = 160; workers = 3; uploadKb = 1536; maxMb = 384; initMb = 48; segs = 10; throttle = 24; step = 4;
+				chunks = 128; detail = 224; workers = 3; uploadKb = 1536; maxMb = 384; initMb = 48; segs = 10; throttle = 24; step = 2;
 			}
 			case MOBILE_HIGH -> {
-				chunks = 96; detail = 128; workers = 3; uploadKb = 1024; maxMb = 256; initMb = 32; segs = 8; throttle = 26; step = 4;
+				chunks = 96; detail = 128; workers = 3; uploadKb = 1024; maxMb = 256; initMb = 32; segs = 8; throttle = 26; step = 1;
 			}
 			case MOBILE -> {
-				chunks = 64; detail = 96; workers = 2; uploadKb = 512; maxMb = 128; initMb = 16; segs = 6; throttle = 30; step = 4;
+				chunks = 64; detail = 96; workers = 2; uploadKb = 512; maxMb = 128; initMb = 16; segs = 6; throttle = 30; step = 0;
 			}
 			default -> {
-				chunks = 256; detail = 256; workers = Math.max(2, Math.min(8, dev.cpuCores / 2)); uploadKb = 8192; maxMb = 1536; initMb = 96; segs = 16; throttle = 0; step = 2;
+				chunks = 256; detail = 320; workers = Math.max(2, Math.min(8, dev.cpuCores / 2)); uploadKb = 8192; maxMb = 1536; initMb = 96; segs = 16; throttle = 0; step = 2;
 			}
 		}
 		Quality q = rQuality = Quality.parse(quality);
@@ -231,7 +263,9 @@ public final class FarViewConfig {
 		VerticalQuality vq = segs >= 16 ? VerticalQuality.HIGH : VerticalQuality.MEDIUM;
 		Dropoff drop = Dropoff.MEDIUM;
 		int hres = 1;
+		int gen = step;
 		if (q != Quality.AUTO) {
+			gen = q.gen;
 			// Scale the memory cap with the reach the preset asks for (area grows with distance, but coarser
 			// levels keep the growth well below quadratic).
 			double scale = Math.clamp((double) q.chunks / chunks, 0.5, 2.5);
@@ -260,6 +294,6 @@ public final class FarViewConfig {
 		rMaxGpuBytes = (long) Math.max(16, maxGpuMemoryMb > 0 ? maxGpuMemoryMb : maxMb) * 1024L * 1024L;
 		rInitialGpuBytes = Math.min(rMaxGpuBytes, (long) initMb * 1024L * 1024L);
 		rThrottleMs = throttleFrameMs >= 0 ? throttleFrameMs : throttle;
-		rGenSamplesStep = step;
+		rGenDetail = GenDetail.parse(generationDetail, GenDetail.values()[Math.clamp(gen, 0, 2)]);
 	}
 }
