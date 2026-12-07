@@ -4,6 +4,7 @@
   "version": "${version}",
   "name": "FarView",
   "description": "Fast level-of-detail terrain far beyond the vanilla render distance. Instanced quad renderer on the game's own GPU API (OpenGL and Vulkan), fast multithreaded LOD generator, tuned for phones (Snapdragon 8 Elite) and PCs.",
+  "icon": "assets/farview/icon.png",
   "authors": ["FarView contributors"],
   "environment": "client",
   "entrypoints": {
