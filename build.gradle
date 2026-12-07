@@ -29,7 +29,13 @@ loom {
 // Version-specific glue (GPU backend + mixins whose targets differ) lives in src/v<mc>/.
 def verDir = "src/v" + mcVersion.replace('.', '_')
 sourceSets {
+	// Compile-only stubs of Mod Menu's two API interfaces (its maven is not always reachable); not shipped.
+	modmenuStubs {
+		java { srcDir "src/modmenuStubs/java" }
+		compileClasspath += configurations.clientCompileClasspath
+	}
 	client {
+		compileClasspath += modmenuStubs.output
 		java { srcDir "${verDir}/java" }
 		resources { srcDir "${verDir}/resources" }
 	}

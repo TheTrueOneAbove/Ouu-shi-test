@@ -13,7 +13,8 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /** Move the render-distance fog out to the edge of the LODs so near terrain no longer fades out. */
-@Mixin(FogRenderer.class)
+// Priority below the default so this runs before other mods (e.g. Sodium) read the fog at the same point.
+@Mixin(value = FogRenderer.class, priority = 900)
 public abstract class FogRendererMixin {
 	@Inject(method = "setupFog", at = @At("RETURN"))
 	private void farview$extendFog(Camera camera, int renderDistanceInChunks, DeltaTracker deltaTracker, float darken,

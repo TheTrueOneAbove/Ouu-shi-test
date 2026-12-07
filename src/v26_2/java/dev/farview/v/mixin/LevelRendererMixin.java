@@ -1,7 +1,12 @@
 package dev.farview.v.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.mojang.blaze3d.textures.GpuSampler;
 import dev.farview.FarView;
 import net.minecraft.client.renderer.LevelRenderer;
+import net.minecraft.client.renderer.chunk.ChunkSectionLayerGroup;
+import net.minecraft.client.renderer.chunk.ChunkSectionsToRender;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
@@ -13,5 +18,17 @@ public abstract class LevelRendererMixin {
 	@Inject(method = "render", at = @At("HEAD"))
 	private void farview$beforeRender(CallbackInfo ci) {
 		FarView.beforeLevelRender();
+	}
+
+	/**
+	 * Draw LODs right after opaque terrain. Wrapping the call (rather than hooking ChunkSectionsToRender
+	 * itself) keeps working when a mod such as Sodium substitutes its own terrain renderer.
+	 */
+	@WrapOperation(method = "lambda$addMainPass$0", at = @At(value = "INVOKE",
+		target = "Lnet/minecraft/client/renderer/chunk/ChunkSectionsToRender;renderGroup(Lnet/minecraft/client/renderer/chunk/ChunkSectionLayerGroup;Lcom/mojang/blaze3d/textures/GpuSampler;)V"))
+	private void farview$drawLods(ChunkSectionsToRender chunks, ChunkSectionLayerGroup group, GpuSampler sampler,
+								  Operation<Void> original) {
+		original.call(chunks, group, sampler);
+		if (group == ChunkSectionLayerGroup.OPAQUE) FarView.drawInPass(null);
 	}
 }

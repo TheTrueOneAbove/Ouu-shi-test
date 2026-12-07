@@ -37,6 +37,7 @@ public final class LodRenderer {
 	private final Matrix4f viewRot = new Matrix4f();
 	private final Matrix4f cullProj = new Matrix4f();
 
+	private static final ByteBuffer ZEROS = MemoryUtil.memCalloc(Arena.ALIGN);
 	private ByteBuffer uniforms = MemoryUtil.memAlloc(RenderBackend.UNIFORM_SLOT * 4);
 	private ByteBuffer commands = MemoryUtil.memAlloc(RenderBackend.COMMAND_BYTES * 4096);
 	private int[] cmdArray = new int[4 * 4096];
@@ -245,6 +246,8 @@ public final class LodRenderer {
 			off = allocate(bytes, cfg);
 			if (off < 0) return false;
 			backend.upload(off, m.data);
+			int pad = (int) (Arena.round(bytes) - bytes);
+			if (pad > 0) backend.upload(off + bytes, ZEROS.duplicate().limit(pad));
 		}
 		freeGpu(n);
 		n.gpuOffset = off;
@@ -325,6 +328,9 @@ public final class LodRenderer {
 		cullProj.mul(viewRot);
 		frustum.set(cullProj);
 
+		// Without GPU multi-draw (e.g. GLES translation layers) every command is a real draw call: draw whole
+		// nodes and merge nodes that are adjacent in GPU memory, instead of culling individual face groups.
+		boolean fewDraws = !(backend.supportsIndirect() && FarView.config().allowIndirectDraw);
 		// Near to far: lets early depth rejection skip hidden far geometry (Adreno LRZ, desktop early-Z).
 		int n = draw.size();
 		Integer[] order = new Integer[n];
@@ -334,8 +340,15 @@ public final class LodRenderer {
 			LodNode d = draw.get(i);
 			dist[i] = horizDist(d.level, d.x, d.z);
 		}
-		java.util.Arrays.sort(order, (a, b) -> Double.compare(dist[a], dist[b]));
+		if (fewDraws) {
+			java.util.Arrays.sort(order, (a, b) -> Long.compare(draw.get(a).gpuOffset, draw.get(b).gpuOffset));
+		} else {
+			java.util.Arrays.sort(order, (a, b) -> Double.compare(dist[a], dist[b]));
+		}
 
+		// Absolute puts are bounds-checked against the limit, which the previous frame shrank.
+		uniforms.clear();
+		lastCmdEnd = -1;
 		int cmd = 0;
 		statDrawn = 0;
 		statCulled = 0;
@@ -347,6 +360,7 @@ public final class LodRenderer {
 			boolean wantClip = (pass & 1) == 1;
 			if (wantOrigin < 0) continue;
 			int first = cmd;
+			lastCmdEnd = -1;
 			for (int oi = 0; oi < n; oi++) {
 				int i = order[oi];
 				LodNode d = draw.get(i);
@@ -369,6 +383,13 @@ public final class LodRenderer {
 					minX < 0           // EAST
 				};
 				int base = (int) (d.gpuOffset / Mesh.QUAD_BYTES);
+				if (fewDraws) {
+					// Whole allocation: the zero-filled padding quads have no area and draw nothing.
+					int total = (int) (Arena.round(d.gpuBytes) / Mesh.QUAD_BYTES);
+					statQuads += d.faceStart[5] + d.faceCount[5];
+					cmd = addCommand(cmd, base, total);
+					continue;
+				}
 				int runFirst = -1, runCount = 0;
 				for (int f = 0; f < 6; f++) {
 					int c = d.faceCount[f];
@@ -405,7 +426,16 @@ public final class LodRenderer {
 		backend.prepareFrame(uniforms, batchCount, commands, cmd);
 	}
 
+	private int lastCmdEnd = -1;
+
 	private int addCommand(int cmd, int firstInstance, int count) {
+		if (firstInstance == lastCmdEnd && cmd > 0) {
+			// Contiguous with the previous command: extend it instead of adding a draw.
+			cmdArray[(cmd - 1) * 4 + 1] += count;
+			lastCmdEnd += count;
+			return cmd;
+		}
+		lastCmdEnd = firstInstance + count;
 		if ((cmd + 1) * 4 > cmdArray.length) {
 			cmdArray = java.util.Arrays.copyOf(cmdArray, cmdArray.length * 2);
 			MemoryUtil.memFree(commands);

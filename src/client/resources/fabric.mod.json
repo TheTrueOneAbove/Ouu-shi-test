@@ -7,7 +7,8 @@
   "authors": ["FarView contributors"],
   "environment": "client",
   "entrypoints": {
-    "client": ["dev.farview.client.FarViewClient"]
+    "client": ["dev.farview.client.FarViewClient"],
+    "modmenu": ["dev.farview.client.ModMenuIntegration"]
   },
   "mixins": [
     { "config": "farview.mixins.json", "environment": "client" },
@@ -18,6 +19,9 @@
     "fabric-api": "*",
     "minecraft": "~${mc}",
     "java": ">=25"
+  },
+  "suggests": {
+    "modmenu": "*"
   },
   "breaks": {
     "distanthorizons": "*",

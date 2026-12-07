@@ -17,6 +17,31 @@ whichever backend you pick in the video settings, the mod's LODs use it too.
 
 Do not run FarView alongside Distant Horizons or Voxy; they draw the same thing.
 
+### Compatibility
+
+FarView hooks the *call* that draws opaque terrain, not the vanilla terrain renderer itself. That means
+it also works when **Sodium** (or another mod) replaces the terrain renderer. Its fog change runs before
+Sodium reads the fog, so real chunks and LODs blend the same way. It has been checked against a mobile
+pack with Sodium, Lithium, ImmediatelyFast, ModernFix, FerriteCore, EntityCulling, MoreCulling,
+BadOptimizations, ScalableLux and Mod Menu, running under DroidBridge with MobileGlues.
+
+## Settings menu
+
+Open it any of these ways:
+
+- **Mod Menu** → FarView → Config button
+- The **"FarView..." button** in the top-left corner of the Options screen (handy on phones)
+- `/farview config`
+
+Settings are split into tabs, like Distant Horizons' menu:
+
+- **Graphics:** on/off, LOD distance, full-detail radius, vertical detail, fog, cave culling
+- **Generation:** unexplored-terrain generator, fake trees, delete stored LODs
+- **Performance:** worker threads, upload per frame, GPU memory cap, pause threshold, GPU multi-draw
+
+Every slider has an **Auto** position that picks the best value for your device. **Done** saves and
+applies the changes immediately, and **Cancel** throws them away.
+
 ## How it works
 
 - **Data:** the world is stored as columns of vertical segments, each packed into one `long` (top,
@@ -48,6 +73,7 @@ Do not run FarView alongside Distant Horizons or Voxy; they draw the same thing.
 
 | Command | What it does |
 | --- | --- |
+| `/farview config` | Open the settings menu |
 | `/farview` or `/farview stats` | Device profile, GPU memory, nodes drawn, draw calls, generator speed |
 | `/farview distance <chunks>` | Set the LOD distance (16–1024) |
 | `/farview toggle` | Turn LODs on or off |
@@ -91,7 +117,10 @@ Do not run FarView alongside Distant Horizons or Voxy; they draw the same thing.
   low-priority workers so the phone keeps sustained clocks instead of throttling from heat.
 - Geometry is compact (16 bytes per quad, no index buffer), and fragment work is tiny (flat colour,
   per-pixel fog). Draws go nearest-first, which suits Adreno's tile-based renderer and LRZ.
-- If your launcher's driver has problems with indirect draws, set `"allowIndirectDraw": false`.
+- Under GL translation layers such as MobileGlues, GPU multi-draw is not available. FarView then draws
+  each node in one call and merges nodes that sit next to each other in GPU memory, to keep the number
+  of draw calls low.
+- If your launcher's driver has problems with indirect draws, turn off **GPU multi-draw** (Performance tab).
 - If the phone gets hot, lower `lodDistanceChunks` (try 96) or `workerThreads` (try 2).
 
 ## Building
