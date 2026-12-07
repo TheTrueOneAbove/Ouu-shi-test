@@ -45,6 +45,6 @@ public abstract class LevelRendererMixin {
 	private void farview$drawLodWater(ChunkSectionsToRender chunks, ChunkSectionLayerGroup group, RenderPass pass,
 									  GpuSampler sampler, GpuTextureView atlas, boolean wireframe, Operation<Void> original) {
 		if (group == ChunkSectionLayerGroup.TRANSLUCENT) FarView.drawWaterInPass(pass);
-		original.call(chunks, group, sampler, atlas, wireframe);
+		original.call(chunks, group, pass, sampler, atlas, wireframe);
 	}
 }
