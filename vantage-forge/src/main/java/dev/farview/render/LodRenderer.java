@@ -115,11 +115,11 @@ public final class LodRenderer {
 		fwdX = fl < 1e-4 ? 0 : fwdX / fl;
 		fwdZ = fl < 1e-4 ? 0 : fwdZ / fl;
 		double aspect = (double) mc.getWindow().getWidth() / Math.max(1, mc.getWindow().getHeight());
-		halfView = Math.atan(Math.tan(Math.toRadians(FarView.fov()) / 2) * aspect) + 0.2;
+		halfView = Math.atan(Math.tan(Math.toRadians(FarView.fov()) / 2) * aspect) + 0.35;
 		govern(cfg);
 		// Adaptive quality trims the detail distance, but never below ~6 chunks: the zone around you always keeps the
 		// resolution you picked.
-		double detail = cfg.rDetailDistance / zoom;
+		double detail = cfg.rDetailDistance * zoomBoost(cfg);
 		detail = Math.max(detail * quality, Math.min(detail, 96.0));
 		clipRadius = Math.max(0, (mc.options.getEffectiveRenderDistance() - 1) * 16);
 		growth = cfg.rDropoff.growth;
@@ -133,7 +133,7 @@ public final class LodRenderer {
 		double mdx = camX - selX, mdy = camY - selY, mdz = camZ - selZ;
 		boolean reselect = epoch != selEpoch || mdx * mdx + mdy * mdy + mdz * mdz >= 16.0 || detail != selDetail
 			|| lodRadius != selRadius || clipRadius != selClip || zoom != selZoom || borderOn != selBorder
-			|| (zoom < 0.85 && Math.abs(fwdX - selFx) + Math.abs(fwdZ - selFz) > 0.05);
+			|| (zoom < 0.85 && Math.abs(fwdX - selFx) + Math.abs(fwdZ - selFz) > 0.12);
 		if (reselect) {
 			selEpoch = epoch; selX = camX; selY = camY; selZ = camZ; selDetail = detail; selRadius = lodRadius;
 			selClip = clipRadius; selZoom = zoom; selBorder = borderOn; selFx = fwdX; selFz = fwdZ;
@@ -155,6 +155,24 @@ public final class LodRenderer {
 		buildCommands(world, camera, level, lodRadius);
 		world.maintain(lodRadius, detail, growth);
 		active = batchCount > 0;
+	}
+
+	/**
+	 * Extra detail distance while zoomed in. Zooming makes terrain bigger on screen, so it needs finer LODs, but the
+	 * cost grows with the square of the boost; it is therefore capped, and the cap backs off at once when the quad
+	 * count goes over budget or frames take too long (the slow adaptive-quality loop is too late for a zoom).
+	 */
+	private double zoomCap = 3.0;
+
+	private double zoomBoost(FarViewConfig cfg) {
+		if (zoom >= 1.0) return 1.0;
+		double over = (double) statQuads / Math.max(1, cfg.rQuadBudget);
+		double target = 1000.0 / Math.max(20, cfg.targetFps);
+		if (over > 1.0 || FarView.frameTimeMs() > target * 1.25) zoomCap = Math.max(1.0, zoomCap * 0.93);
+		else if (over < 0.7 && FarView.frameTimeMs() < target) zoomCap = Math.min(4.0, zoomCap * 1.01);
+		double boost = Math.min(1.0 / zoom, zoomCap);
+		// Steps, so the selection is not redone every frame while the zoom animates.
+		return Math.max(1.0, Math.round(boost * 4.0) / 4.0);
 	}
 
 	private void updateOrigin(LodWorld world) {
