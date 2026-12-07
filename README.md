@@ -258,3 +258,10 @@ Jars are written to `build/libs/`. Shared code lives in `src/client/java`. The s
 - **Hole fix:** with a low vanilla render distance, LODs now also fill the area directly below you when you are high up (vanilla's render distance is spherical, so the terrain under you is out of its range).
 - **World border:** LODs stop at the world border (setting: Limit to World Border).
 - **Quality:** higher default detail distances for every preset, finer generation on Medium and up, faster default uploads on Snapdragon 8 Elite.
+
+## Auto-generation, seeds, trees and thin blocks
+
+- **Auto-Generate LODs** (Quality tab, Video Settings page, `/farview autogen`): turn it off to stop all background terrain generation. You then see only saved LODs plus LODs built from chunks you load, so exploring still fills things in.
+- **Seed generator** (multiplayer): `/farview seed <seed>` makes FarView compute vanilla Overworld/Nether terrain from the server's seed, with no server help. `/farview seed clear` forgets it. This works only on servers with vanilla world generation; the End is not supported. It is an independent implementation, not code from any other mod.
+- **Trees:** generated forests now have trunks and species-shaped canopies (round oak/birch/jungle, spruce cones, flat acacia/dark oak), placed deterministically from the seed. Toggle with Fake Trees.
+- **Skip Thin Blocks:** fences, walls, bamboo, panes, ladders, doors, vines, torches, flowers and similar blocks are left out of LODs and only appear as real blocks up close.

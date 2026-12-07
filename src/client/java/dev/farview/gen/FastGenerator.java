@@ -9,6 +9,14 @@ import dev.farview.core.Seg;
 import dev.farview.v.Compat;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
+import net.minecraft.core.HolderLookup;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.data.registries.VanillaRegistries;
+import net.minecraft.world.level.LevelHeightAccessor;
+import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
+import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList;
+import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterLists;
+import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.tags.BiomeTags;
@@ -29,7 +37,7 @@ import net.minecraft.world.level.levelgen.RandomState;
  * replaces generated columns as soon as the player gets close.
  */
 public final class FastGenerator {
-	private final ServerLevel level;
+	private final LevelHeightAccessor level;
 	private final ChunkGenerator generator;
 	private final RandomState random;
 	private final int seaLevel;
@@ -38,14 +46,16 @@ public final class FastGenerator {
 	private final BlockState defaultBlock;
 	private final BlockState defaultFluid;
 	private final long seed;
+	/** False for the seed generator, whose built-in biomes have no tags bound. */
+	private boolean useTags = true;
 
-	private FastGenerator(ServerLevel level) {
+	private FastGenerator(LevelHeightAccessor level, ChunkGenerator generator, RandomState random, boolean ceiling, long seed) {
 		this.level = level;
-		this.generator = level.getChunkSource().getGenerator();
-		this.random = level.getChunkSource().randomState();
+		this.generator = generator;
+		this.random = random;
 		this.seaLevel = generator.getSeaLevel();
 		this.minY = level.getMinY();
-		this.ceiling = level.dimensionType().hasCeiling();
+		this.ceiling = ceiling;
 		if (generator instanceof NoiseBasedChunkGenerator nb) {
 			this.defaultBlock = nb.generatorSettings().value().defaultBlock();
 			this.defaultFluid = nb.generatorSettings().value().defaultFluid();
@@ -53,14 +63,41 @@ public final class FastGenerator {
 			this.defaultBlock = Blocks.STONE.defaultBlockState();
 			this.defaultFluid = Blocks.WATER.defaultBlockState();
 		}
-		this.seed = level.getSeed();
+		this.seed = seed;
 	}
 
 	/** @return a generator for the dimension, or null when no integrated server is available (multiplayer). */
 	public static FastGenerator create(net.minecraft.server.MinecraftServer server, ResourceKey<Level> dim) {
 		if (server == null) return null;
 		ServerLevel sl = server.getLevel(dim);
-		return sl == null ? null : new FastGenerator(sl);
+		if (sl == null) return null;
+		return new FastGenerator(sl, sl.getChunkSource().getGenerator(), sl.getChunkSource().randomState(),
+			sl.dimensionType().hasCeiling(), sl.getSeed());
+	}
+
+	/**
+	 * A generator that works from the world seed alone, with the built-in vanilla world generation: no server
+	 * needed, so it also works on multiplayer servers whose seed you know (/farview seed). Overworld and Nether only,
+	 * and only for servers without custom world generation.
+	 */
+	public static FastGenerator fromSeed(long seed, ResourceKey<Level> dim, int minY, int height) {
+		try {
+			boolean nether = dim == Level.NETHER;
+			if (!nether && dim != Level.OVERWORLD) return null;
+			HolderLookup.Provider reg = VanillaRegistries.createWorldLookup();
+			Holder<NoiseGeneratorSettings> settings = reg.lookupOrThrow(Registries.NOISE_SETTINGS)
+				.getOrThrow(nether ? NoiseGeneratorSettings.NETHER : NoiseGeneratorSettings.OVERWORLD);
+			Holder<MultiNoiseBiomeSourceParameterList> preset = reg.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST)
+				.getOrThrow(nether ? MultiNoiseBiomeSourceParameterLists.NETHER : MultiNoiseBiomeSourceParameterLists.OVERWORLD);
+			NoiseBasedChunkGenerator gen = new NoiseBasedChunkGenerator(MultiNoiseBiomeSource.createFromPreset(preset), settings);
+			RandomState rs = RandomState.create(reg.lookupOrThrow(Registries.NOISE), seed, settings.value());
+			FastGenerator fg = new FastGenerator(LevelHeightAccessor.create(minY, height), gen, rs, nether, seed);
+			fg.useTags = false;
+			return fg;
+		} catch (Throwable t) {
+			dev.farview.FarView.LOG.warn("Seed generator unavailable", t);
+			return null;
+		}
 	}
 
 	/**
@@ -74,7 +111,7 @@ public final class FastGenerator {
 		int baseX = nx * span, baseZ = nz * span;
 		int k = ceiling ? Math.max(stepCols, 4) : stepCols;
 		int g = 32 / k + 1;
-		Compat.BiomeSampler biomes = Compat.biomeSampler(level, random);
+		Compat.BiomeSampler biomes = Compat.biomeSampler(generator, random);
 
 		NodeData.Builder b = existing.edit();
 		if (ceiling) {
@@ -90,6 +127,7 @@ public final class FastGenerator {
 				int wx = baseX + i * k * s + (s >> 1);
 				int wz = baseZ + j * k * s + (s >> 1);
 				int hh = generator.getBaseHeight(wx, wz, Heightmap.Types.OCEAN_FLOOR_WG, level, random);
+				if (hh <= minY) hh = scanHeight(wx, wz);
 				h[j * g + i] = hh;
 				bio[j * g + i] = biomes.get(wx >> 2, Math.max(hh, seaLevel) >> 2, wz >> 2);
 			}
@@ -115,15 +153,25 @@ public final class FastGenerator {
 		return b;
 	}
 
+	/** Fallback when the heightmap query finds nothing: read the actual column and take the highest solid block. */
+	private int scanHeight(int wx, int wz) {
+		NoiseColumn col = generator.getBaseColumn(wx, wz, level, random);
+		for (int y = minY + level.getHeight() - 1; y >= minY; y--) {
+			BlockState st = col.getBlock(y);
+			if (!st.isAir() && st.getFluidState().isEmpty()) return y + 1;
+		}
+		return minY;
+	}
+
 	private long[] column(int top, float slope, Holder<Biome> biome, int wx, int wz, BlockColors.Table table, boolean trees, int s) {
 		if (top < minY) return new long[0];
-		long[] out = new long[4];
+		long[] out = new long[8];
 		int n = 0;
 		boolean underwater = top < seaLevel - 1 && !defaultFluid.isAir();
 
 		BlockState cap, body;
 		if (underwater) {
-			cap = biome != null && biome.is(BiomeTags.IS_DEEP_OCEAN) ? Blocks.GRAVEL.defaultBlockState() : Blocks.SAND.defaultBlockState();
+			cap = biome != null && tagged(biome, BiomeTags.IS_DEEP_OCEAN) ? Blocks.GRAVEL.defaultBlockState() : Blocks.SAND.defaultBlockState();
 			if (slope > 1.5f) cap = defaultBlock;
 			body = defaultBlock;
 		} else {
@@ -139,8 +187,7 @@ public final class FastGenerator {
 			int water = color(defaultFluid, table, biome, wx, wz);
 			out[n++] = Seg.make(seaLevel - 1, top + 1, water, 15, fluidLight(), matOf(defaultFluid, table), false, fluidTex(table));
 		} else if (trees && slope < 1.0f) {
-			long tree = tree(biome, top, wx, wz, table, s);
-			if (tree != 0) out[n++] = tree;
+			n = trees(out, n, biome, top, wx, wz, table, s);
 		}
 		boolean lit = n == 0;
 		// Under water, sky light fades one level per block of depth, as in vanilla, so deep sea floors are
@@ -174,20 +221,20 @@ public final class FastGenerator {
 		BlockState stone = defaultBlock;
 		if (biome == null) return new BlockState[]{Blocks.GRASS_BLOCK.defaultBlockState(), Blocks.DIRT.defaultBlockState()};
 		boolean snowy = biome.value().coldEnoughToSnow(new BlockPos(wx, top + 1, wz), seaLevel);
-		if (biome.is(BiomeTags.IS_NETHER) || biome.is(BiomeTags.IS_END)) {
+		if (tagged(biome, BiomeTags.IS_NETHER) || tagged(biome, BiomeTags.IS_END)) {
 			return new BlockState[]{stone, stone};
 		}
 		if (slope > 1.4f) {
 			return new BlockState[]{snowy && slope < 2.5f ? Blocks.SNOW_BLOCK.defaultBlockState() : stone, stone};
 		}
 		String path = biome.unwrapKey().map(k -> k.identifier().getPath()).orElse("");
-		if (biome.is(BiomeTags.IS_BADLANDS)) {
+		if (tagged(biome, BiomeTags.IS_BADLANDS)) {
 			return new BlockState[]{slope > 0.6f ? Blocks.TERRACOTTA.defaultBlockState() : Blocks.RED_SAND.defaultBlockState(), Blocks.DYED_TERRACOTTA.orange().defaultBlockState()};
 		}
 		if (path.contains("desert")) {
 			return new BlockState[]{Blocks.SAND.defaultBlockState(), Blocks.SANDSTONE.defaultBlockState()};
 		}
-		if (biome.is(BiomeTags.IS_BEACH) || (top <= seaLevel + 1 && top >= seaLevel - 2 && !path.contains("swamp") && !path.contains("mangrove"))) {
+		if (tagged(biome, BiomeTags.IS_BEACH) || (top <= seaLevel + 1 && top >= seaLevel - 2 && !path.contains("swamp") && !path.contains("mangrove"))) {
 			BlockState sand = path.contains("stony") ? stone : Blocks.SAND.defaultBlockState();
 			return new BlockState[]{snowy ? Blocks.SNOW_BLOCK.defaultBlockState() : sand, sand};
 		}
@@ -200,7 +247,7 @@ public final class FastGenerator {
 		if (snowy) {
 			return new BlockState[]{Blocks.SNOW_BLOCK.defaultBlockState(), Blocks.DIRT.defaultBlockState()};
 		}
-		if (path.contains("old_growth") && biome.is(BiomeTags.IS_TAIGA)) {
+		if (path.contains("old_growth") && tagged(biome, BiomeTags.IS_TAIGA)) {
 			return new BlockState[]{Blocks.PODZOL.defaultBlockState(), Blocks.DIRT.defaultBlockState()};
 		}
 		if (path.contains("stony") || path.contains("windswept_gravelly")) {
@@ -209,35 +256,126 @@ public final class FastGenerator {
 		return new BlockState[]{Blocks.GRASS_BLOCK.defaultBlockState(), Blocks.DIRT.defaultBlockState()};
 	}
 
-	/** A simplified tree canopy segment sitting on the ground, or 0 for none. */
-	private long tree(Holder<Biome> biome, int top, int wx, int wz, BlockColors.Table table, int s) {
-		if (biome == null || top < seaLevel) return 0;
-		String path = biome.unwrapKey().map(k -> k.identifier().getPath()).orElse("");
-		float density;
-		BlockState leaves;
-		int minH = 4, maxH = 7;
-		if (biome.is(BiomeTags.IS_JUNGLE)) { density = path.contains("sparse") ? 0.35f : 0.8f; leaves = Blocks.JUNGLE_LEAVES.defaultBlockState(); minH = 7; maxH = 14; }
-		else if (path.contains("dark_forest") || path.contains("pale_garden")) { density = 0.9f; leaves = path.contains("pale") ? Blocks.PALE_OAK_LEAVES.defaultBlockState() : Blocks.DARK_OAK_LEAVES.defaultBlockState(); minH = 5; maxH = 8; }
-		else if (path.contains("cherry")) { density = 0.45f; leaves = Blocks.CHERRY_LEAVES.defaultBlockState(); }
-		else if (biome.is(BiomeTags.IS_TAIGA) || path.contains("grove")) { density = path.contains("old_growth") ? 0.7f : 0.5f; leaves = Blocks.SPRUCE_LEAVES.defaultBlockState(); minH = 6; maxH = path.contains("old_growth") ? 16 : 10; }
-		else if (path.contains("birch")) { density = 0.6f; leaves = Blocks.BIRCH_LEAVES.defaultBlockState(); minH = 5; maxH = path.contains("old_growth") ? 12 : 8; }
-		else if (path.contains("swamp") || path.contains("mangrove")) { density = 0.4f; leaves = path.contains("mangrove") ? Blocks.MANGROVE_LEAVES.defaultBlockState() : Blocks.OAK_LEAVES.defaultBlockState(); }
-		else if (biome.is(BiomeTags.IS_FOREST)) { density = path.contains("flower") ? 0.35f : 0.6f; leaves = Blocks.OAK_LEAVES.defaultBlockState(); }
-		else if (biome.is(BiomeTags.IS_SAVANNA)) { density = 0.12f; leaves = Blocks.ACACIA_LEAVES.defaultBlockState(); }
-		else if (path.contains("plains") || path.contains("meadow")) { density = 0.04f; leaves = Blocks.OAK_LEAVES.defaultBlockState(); }
-		else return 0;
+	/**
+	 * Biome tag test that also works for the seed-only generator, whose built-in biomes have no tags bound: falls
+	 * back to the biome's name.
+	 */
+	private boolean tagged(Holder<Biome> biome, net.minecraft.tags.TagKey<Biome> tag) {
+		if (useTags && biome.is(tag)) return true;
+		String p = biome.unwrapKey().map(k -> k.identifier().getPath()).orElse("");
+		if (tag == BiomeTags.IS_JUNGLE) return p.contains("jungle") || p.contains("bamboo");
+		if (tag == BiomeTags.IS_TAIGA) return p.contains("taiga");
+		if (tag == BiomeTags.IS_FOREST) return p.contains("forest") && !p.contains("crimson") && !p.contains("warped");
+		if (tag == BiomeTags.IS_SAVANNA) return p.contains("savanna");
+		if (tag == BiomeTags.IS_BADLANDS) return p.contains("badlands");
+		if (tag == BiomeTags.IS_BEACH) return p.contains("beach");
+		if (tag == BiomeTags.IS_DEEP_OCEAN) return p.startsWith("deep_");
+		if (tag == BiomeTags.IS_NETHER) return p.contains("nether") || p.contains("crimson") || p.contains("warped") || p.contains("soul_sand") || p.contains("basalt");
+		if (tag == BiomeTags.IS_END) return p.startsWith("end_") || p.contains("the_end") || p.contains("small_end");
+		return false;
+	}
 
-		// Clumpy value noise so canopies form blobs instead of a checkerboard.
-		float n = valueNoise(wx / 5.0f, wz / 5.0f);
-		// Coarse columns cover several trees: blend towards the average density.
-		float cover = s >= 8 ? density : n < density ? 1 : 0;
-		if (s >= 8 && hash(wx, wz) % 1000 >= cover * 1000) return 0;
-		if (s < 8 && cover == 0) return 0;
-		int height = minH + (int) (Math.floorMod(hash(wx * 7, wz * 13), maxH - minH + 1));
-		int rgb = color(leaves, table, biome, wx, wz);
-		// A canopy slab on top of the tree with open air (the trunk) under it, not a solid wall down to the ground.
-		int canopy = Math.max(3, height * 2 / 3);
-		return Seg.make(top + height, top + height - canopy + 1, rgb, 15, 0, Seg.MAT_LEAVES, false, table.tex(leaves));
+	private enum Shape { BLOB, CONE, FLAT }
+
+	private record Species(float density, BlockState leaves, BlockState log, Shape shape, int minH, int maxH) {}
+
+	private Species species(Holder<Biome> biome, String path) {
+		if (tagged(biome, BiomeTags.IS_JUNGLE)) return new Species(path.contains("sparse") ? 0.35f : 0.8f, Blocks.JUNGLE_LEAVES.defaultBlockState(), Blocks.JUNGLE_LOG.defaultBlockState(), Shape.BLOB, 7, 14);
+		if (path.contains("pale_garden")) return new Species(0.7f, Blocks.PALE_OAK_LEAVES.defaultBlockState(), Blocks.PALE_OAK_LOG.defaultBlockState(), Shape.FLAT, 5, 8);
+		if (path.contains("dark_forest")) return new Species(0.9f, Blocks.DARK_OAK_LEAVES.defaultBlockState(), Blocks.DARK_OAK_LOG.defaultBlockState(), Shape.FLAT, 5, 8);
+		if (path.contains("cherry")) return new Species(0.45f, Blocks.CHERRY_LEAVES.defaultBlockState(), Blocks.CHERRY_LOG.defaultBlockState(), Shape.FLAT, 4, 7);
+		if (tagged(biome, BiomeTags.IS_TAIGA) || path.contains("grove")) {
+			boolean old = path.contains("old_growth");
+			return new Species(old ? 0.7f : 0.5f, Blocks.SPRUCE_LEAVES.defaultBlockState(), Blocks.SPRUCE_LOG.defaultBlockState(), Shape.CONE, 6, old ? 16 : 10);
+		}
+		if (path.contains("birch")) return new Species(0.6f, Blocks.BIRCH_LEAVES.defaultBlockState(), Blocks.BIRCH_LOG.defaultBlockState(), Shape.BLOB, 5, path.contains("old_growth") ? 12 : 8);
+		if (path.contains("mangrove")) return new Species(0.4f, Blocks.MANGROVE_LEAVES.defaultBlockState(), Blocks.MANGROVE_LOG.defaultBlockState(), Shape.FLAT, 4, 8);
+		if (path.contains("swamp")) return new Species(0.4f, Blocks.OAK_LEAVES.defaultBlockState(), Blocks.OAK_LOG.defaultBlockState(), Shape.FLAT, 4, 6);
+		if (tagged(biome, BiomeTags.IS_FOREST)) return new Species(path.contains("flower") ? 0.35f : 0.6f, Blocks.OAK_LEAVES.defaultBlockState(), Blocks.OAK_LOG.defaultBlockState(), Shape.BLOB, 4, 7);
+		if (tagged(biome, BiomeTags.IS_SAVANNA)) return new Species(0.12f, Blocks.ACACIA_LEAVES.defaultBlockState(), Blocks.ACACIA_LOG.defaultBlockState(), Shape.FLAT, 5, 8);
+		if (path.contains("plains") || path.contains("meadow")) return new Species(0.04f, Blocks.OAK_LEAVES.defaultBlockState(), Blocks.OAK_LOG.defaultBlockState(), Shape.BLOB, 4, 6);
+		return null;
+	}
+
+	private static final float[] BLOB_R = {2.3f, 2.3f, 2.2f, 1.6f, 1.1f};
+	private static final int CELL = 6;
+
+	/**
+	 * Fake trees, placed from the world seed: one candidate tree per 6x6 cell (jittered), each with a trunk and a
+	 * species-shaped canopy (round oak/birch/jungle, spruce cone, flat acacia/dark oak), so forests look like forests
+	 * instead of random blobs. Coarse columns (8+ blocks) just get an average canopy slab.
+	 * @return the new segment count
+	 */
+	private int trees(long[] out, int n, Holder<Biome> biome, int top, int wx, int wz, BlockColors.Table table, int s) {
+		if (biome == null || top < seaLevel) return n;
+		String path = biome.unwrapKey().map(k -> k.identifier().getPath()).orElse("");
+		Species sp = species(biome, path);
+		if (sp == null) return n;
+		int rgb = color(sp.leaves, table, biome, wx, wz);
+		int leafTex = table.tex(sp.leaves);
+		if (s >= 8) {
+			if (hash(wx, wz) % 1000 >= sp.density * 1000) return n;
+			int height = sp.minH + Math.floorMod(hash(wx * 7, wz * 13), sp.maxH - sp.minH + 1);
+			int canopy = Math.max(3, height * 2 / 3);
+			out[n++] = Seg.make(top + height, top + height - canopy + 1, rgb, 15, 0, Seg.MAT_LEAVES, false, leafTex);
+			return n;
+		}
+		// Clumpy density so forests have clearings and thick stands.
+		float clump = 0.45f + 1.1f * valueNoise(wx / 28.0f, wz / 28.0f);
+		float p = Math.min(1f, sp.density * 1.4f * clump);
+		int cx = Math.floorDiv(wx, CELL), cz = Math.floorDiv(wz, CELL);
+		int bestHi = Integer.MIN_VALUE, bestLo = 0, trunkTop = 0;
+		boolean onTrunk = false;
+		double slack = (s - 1) / 2.0;
+		for (int j = -1; j <= 1; j++) {
+			for (int i = -1; i <= 1; i++) {
+				int ix = cx + i, iz = cz + j;
+				int h = hash(ix * 31 + 7, iz * 17 + 3);
+				if ((h & 1023) / 1024f >= p) continue;
+				int tx = ix * CELL + 1 + ((h >> 10) & 3), tz = iz * CELL + 1 + ((h >> 12) & 3);
+				int height = sp.minH + ((h >> 14) & 0xFFFF) % (sp.maxH - sp.minH + 1);
+				double d = Math.max(0, Math.hypot(wx - tx, wz - tz) - slack);
+				int lo, hi;
+				switch (sp.shape) {
+					case CONE -> {
+						double r = 2.6;
+						if (d > r) continue;
+						lo = 3;
+						hi = (int) Math.floor(height + 1 - d * (height - 2) / r);
+						if (hi < lo) continue;
+					}
+					case FLAT -> {
+						if (d > 3.2) continue;
+						lo = height - 1;
+						hi = d <= 2.1 ? height + 1 : height;
+					}
+					default -> {
+						lo = Integer.MAX_VALUE;
+						hi = Integer.MIN_VALUE;
+						for (int k = 0; k < BLOB_R.length; k++) {
+							if (BLOB_R[k] >= d) {
+								lo = Math.min(lo, height - 3 + k);
+								hi = Math.max(hi, height - 3 + k);
+							}
+						}
+						if (hi == Integer.MIN_VALUE) continue;
+					}
+				}
+				if (d <= 0.5) onTrunk = true;
+				if (hi > bestHi) {
+					bestHi = hi;
+					bestLo = lo;
+					trunkTop = height;
+				}
+			}
+		}
+		if (bestHi == Integer.MIN_VALUE) return n;
+		out[n++] = Seg.make(top + bestHi, top + Math.max(1, bestLo), rgb, 15, 0, Seg.MAT_LEAVES, false, leafTex);
+		if (onTrunk && bestLo - 1 >= 1) {
+			BlockState log = sp.log;
+			out[n++] = Seg.make(top + bestLo - 1, top + 1, color(log, table, biome, wx, wz), 13, 0, Seg.MAT_SOLID, false, table.tex(log));
+		}
+		return n;
 	}
 
 	private void generateColumns(NodeData.Builder b, NodeData existing, int baseX, int baseZ, int s, int k, int g,

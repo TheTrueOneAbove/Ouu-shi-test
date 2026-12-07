@@ -132,9 +132,45 @@ public final class BlockColors {
 		return id > 0 && id <= Seg.MAX_TEX ? id : 0;
 	}
 
+	/** Leave fences, bamboo, panes and other thin or detailed blocks out of LODs (the real blocks draw up close). */
+	public static volatile boolean skipThin = true;
+
+	/** Force the colour table to be rebuilt (the thin-block setting changed). */
+	public static void invalidate() {
+		builtFor = null;
+	}
+
+	/** Blocks that look wrong as a solid LOD cube: thin, perforated or tiny. */
+	public static boolean isThin(BlockState state, Block block) {
+		return state.is(BlockTags.FENCES) || state.is(BlockTags.FENCE_GATES) || state.is(BlockTags.WALLS)
+			|| block instanceof net.minecraft.world.level.block.BambooStalkBlock
+			|| block instanceof net.minecraft.world.level.block.BambooSaplingBlock
+			|| block instanceof net.minecraft.world.level.block.IronBarsBlock
+			|| block instanceof net.minecraft.world.level.block.LadderBlock
+			|| block instanceof net.minecraft.world.level.block.ChainBlock
+			|| block instanceof net.minecraft.world.level.block.LanternBlock
+			|| block instanceof net.minecraft.world.level.block.TorchBlock
+			|| block instanceof net.minecraft.world.level.block.WallTorchBlock
+			|| block instanceof net.minecraft.world.level.block.EndRodBlock
+			|| block instanceof net.minecraft.world.level.block.LightningRodBlock
+			|| block instanceof net.minecraft.world.level.block.ScaffoldingBlock
+			|| block instanceof net.minecraft.world.level.block.WebBlock
+			|| block instanceof net.minecraft.world.level.block.VineBlock
+			|| block instanceof net.minecraft.world.level.block.PointedDripstoneBlock
+			|| block instanceof net.minecraft.world.level.block.CandleBlock
+			|| block instanceof net.minecraft.world.level.block.FlowerBlock
+			|| block instanceof net.minecraft.world.level.block.FlowerBedBlock
+			|| block instanceof net.minecraft.world.level.block.FlowerPotBlock
+			|| block instanceof net.minecraft.world.level.block.SaplingBlock
+			|| state.is(BlockTags.ALL_SIGNS) || state.is(BlockTags.ALL_HANGING_SIGNS) || state.is(BlockTags.BANNERS)
+			|| state.is(BlockTags.RAILS) || state.is(BlockTags.DOORS) || state.is(BlockTags.TRAPDOORS)
+			|| state.is(BlockTags.BUTTONS) || state.is(BlockTags.PRESSURE_PLATES) || state.is(BlockTags.CAMPFIRES)
+			|| state.is(BlockTags.CORAL_PLANTS) || state.is(BlockTags.WALL_CORALS) || state.is(BlockTags.CLIMBABLE);
+	}
+
 	/** Changes whenever the block registry (and therefore appearance ids) changes. */
 	public static long paletteHash() {
-		long h = 1125899906842597L;
+		long h = 1125899906842597L + (skipThin ? 7 : 0);
 		for (Block b : net.minecraft.core.registries.BuiltInRegistries.BLOCK) {
 			h = h * 31 + net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(b).toString().hashCode();
 		}
@@ -205,10 +241,12 @@ public final class BlockColors {
 		if (state.isAir()) return 0;
 		FluidState fluid = state.getFluidState();
 		Block block = state.getBlock();
+		boolean thin = skipThin && isThin(state, block);
+		if (thin && !fluid.is(FluidTags.WATER)) return 0;
 
 		int material;
 		boolean renderable;
-		if (fluid.is(FluidTags.WATER) && (block == Blocks.WATER || !state.isSolid())) {
+		if (fluid.is(FluidTags.WATER) && (block == Blocks.WATER || thin || !state.isSolid())) {
 			// Water and waterlogged plants (kelp, seagrass) all read as water from afar.
 			material = Seg.MAT_WATER;
 			renderable = true;

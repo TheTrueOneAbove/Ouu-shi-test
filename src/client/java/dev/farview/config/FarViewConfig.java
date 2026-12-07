@@ -24,6 +24,10 @@ public final class FarViewConfig {
 	public int detailDistance = -1;
 	/** Generate LODs for terrain you have not visited yet (singleplayer only). */
 	public boolean generator = true;
+	/** Leave fences, bamboo, panes, ladders and other thin blocks out of LODs. */
+	public boolean skipThinBlocks = true;
+	/** Seeds for multiplayer servers (key = server address), set with /farview seed. Lets LODs generate without a server. */
+	public java.util.Map<String, Long> serverSeeds = new java.util.HashMap<>();
 	/** Add simplified tree canopies to generated forests. */
 	public boolean fakeTrees = true;
 	/** Fill underground air pockets so caves don't cost triangles. */
