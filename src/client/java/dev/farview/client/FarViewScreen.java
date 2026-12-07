@@ -116,6 +116,8 @@ public final class FarViewScreen extends Screen {
 					"See the sea floor through LOD water, like real water.");
 				row("Water Opacity", slider(10, 100, 5, true, "%", () -> cfg.waterOpacity, v -> cfg.waterOpacity = v),
 					"How see-through LOD water is. Auto matches the real water texture (resource packs included).");
+				row("LOD Shadows", toggle(cfg.lodShadows, v -> cfg.lodShadows = v),
+					"Let LODs cast shadows in shader packs (needs Iris). Turn off if shadows cost too much FPS.");
 				row("Extend Fog to LOD Edge", toggle(cfg.extendFog, v -> cfg.extendFog = v),
 					"Moves the distance fog out to the end of the LODs.");
 				row("Cave Culling", toggle(cfg.caveCulling, v -> cfg.caveCulling = v),
@@ -232,6 +234,7 @@ public final class FarViewScreen extends Screen {
 		to.generationDetail = from.generationDetail;
 		to.horizontalResolution = from.horizontalResolution;
 		to.zoomDetail = from.zoomDetail;
+		to.lodShadows = from.lodShadows;
 		to.extendFog = from.extendFog;
 		to.throttleFrameMs = from.throttleFrameMs;
 		to.allowIndirectDraw = from.allowIndirectDraw;

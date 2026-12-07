@@ -100,6 +100,16 @@ public final class FarView {
 		}
 	}
 
+	public static void drawShadow(org.joml.Matrix4f modelView, org.joml.Matrix4f projection, double cx, double cy, double cz) {
+		if (renderer == null || rendererFailed) return;
+		try {
+			renderer.drawShadow(modelView, projection, cx, cy, cz);
+		} catch (Throwable t) {
+			rendererFailed = true;
+			LOG.error("FarView shadow draw failed and has been disabled for this session", t);
+		}
+	}
+
 	public static void drawWaterInPass(Object pass) {
 		if (renderer == null || rendererFailed) return;
 		try {

@@ -237,6 +237,57 @@ public final class GpuBackend implements RenderBackend {
 		return irisMode || !Minecraft.getInstance().gameRenderer.useImprovedTransparency();
 	}
 
+	private net.minecraft.client.renderer.@Nullable ProjectionMatrixBuffer shadowProjection;
+
+	@Override
+	public void drawShadow(Batch[] batches, int batchCount, int[] cmds, Matrix4f modelView, Matrix4f projection,
+						   float dx, float dy, float dz) {
+		if (!irisMode || arena == null || quadIndices == null || quadIndexType == null) return;
+		// Real chunks cast their own shadows: only LODs outside them go in the shadow map (no z-fighting between
+		// the two, and less to draw). Water does not cast shadows.
+		GpuBufferSlice[] tf = new GpuBufferSlice[batchCount];
+		boolean any = false;
+		for (int i = 0; i < batchCount; i++) {
+			Batch b = batches[i];
+			if (b.water || b.clip) continue;
+			tf[i] = RenderSystem.getDynamicUniforms().writeTransform(new Matrix4f(modelView), new Vector4f(1, 1, 1, 1),
+				new Vector3f(b.ox + dx, b.oy + dy, b.oz + dz), new Matrix4f());
+			any = true;
+		}
+		if (!any) return;
+		if (shadowProjection == null) shadowProjection = new net.minecraft.client.renderer.ProjectionMatrixBuffer("farview shadow");
+		GpuBufferSlice proj = shadowProjection.getBuffer(projection);
+		Minecraft mc = Minecraft.getInstance();
+		var target = mc.gameRenderer.mainRenderTarget();
+		try (RenderPass pass = device.createCommandEncoder().createRenderPass(() -> "FarView LOD shadows",
+				target.getColorTextureView(), java.util.Optional.empty(), target.getDepthTextureView(), java.util.OptionalDouble.empty())) {
+			pass.pushDebugGroup(() -> "FarView LOD shadows");
+			try {
+				RenderSystem.bindDefaultUniforms(pass);
+				pass.setUniform("Projection", proj);
+				pass.setUniform("Sampler0", mc.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).getTextureView(),
+					RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
+				pass.setUniform("Sampler2", mc.gameRenderer.lightmap(), RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
+				pass.setPipeline(RenderSystem.getCompiledPipeline(IRIS_SOLID));
+				pass.setIndexBuffer(quadIndices, quadIndexType);
+				for (int b = 0; b < batchCount; b++) {
+					if (tf[b] == null) continue;
+					Batch batch = batches[b];
+					pass.setUniform("DynamicTransforms", tf[b]);
+					for (int c = batch.firstCommand, e = c + batch.commandCount; c < e; c++) {
+						long node = (long) cmds[c * 4] * Arena.ALIGN;
+						int n = cmds[c * 4 + 1];
+						long first = node + (long) cmds[c * 4 + 3] * QuadExpander.QUAD_BYTES;
+						pass.setVertexBuffer(0, arena.slice(first, (long) n * QuadExpander.QUAD_BYTES));
+						pass.drawIndexed(n * 6, 1, 0, 0, 0);
+					}
+				}
+			} finally {
+				pass.popDebugGroup();
+			}
+		}
+	}
+
 	static RenderPipeline pipelineFor(Batch batch) {
 		return batch.water ? (batch.clip ? WATER_CLIP : WATER) : (batch.clip ? LOD_CLIP : LOD);
 	}
@@ -400,6 +451,8 @@ public final class GpuBackend implements RenderBackend {
 
 	@Override
 	public void close() {
+		if (shadowProjection != null) shadowProjection.close();
+		shadowProjection = null;
 		if (spriteTex != null) spriteTex.close();
 		spriteTex = null;
 		spriteView = null;

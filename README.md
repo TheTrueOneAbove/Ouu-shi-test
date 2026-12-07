@@ -42,7 +42,10 @@ mechanism Iris offers every mod.
 - How good it looks depends on the pack. Packs built for Distant Horizons or Voxy use those mods' own
   dedicated programs (`dh_terrain`, Voxy's patches), which FarView cannot provide. Many packs also fade
   everything out at the vanilla render distance (`far`), which can hide distant LODs.
-- LODs don't cast shadows in shader packs yet.
+- LODs cast shadows into the pack's shadow map (through Iris' shadow callback and the pack's own shadow
+  program). Only LODs outside the real chunks are drawn there, so there is no double shadowing; they are
+  limited to what is in view, and water casts none. Turn it off with **LOD Shadows** (Appearance tab) if it
+  costs too much FPS.
 - LOD water is drawn in the shader pack's water (translucent) phase and carries the pack's own water id
   (from its `block.properties`), so the pack's water shader (waves, reflections) applies to it. (Drawing it in the opaque phase is what caused the `no attachment group for terrain_translucent`
   crash in earlier builds.)

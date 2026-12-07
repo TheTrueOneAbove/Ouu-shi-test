@@ -56,6 +56,13 @@ public interface RenderBackend {
 	 */
 	default boolean waterInTranslucentPhase() { return false; }
 
+	/**
+	 * Shader-pack shadow pass: draw the opaque LODs into the pack's shadow map. {@code dx, dy, dz} is the offset
+	 * from the frame's camera to the shadow pass' camera.
+	 */
+	default void drawShadow(Batch[] batches, int batchCount, int[] commands, org.joml.Matrix4f modelView,
+							org.joml.Matrix4f projection, float dx, float dy, float dz) {}
+
 	/** Replace the block texture lookup table (ARGB texels, row-major), see BlockColors. Render thread. */
 	default void uploadSpriteTable(int[] argb, int width, int height) {}
 
