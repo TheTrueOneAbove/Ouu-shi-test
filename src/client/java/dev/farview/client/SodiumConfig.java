@@ -78,7 +78,7 @@ public final class SodiumConfig implements ConfigEntryPoint {
 					+ "detail further away.", Dropoff.class, Dropoff.MEDIUM, () -> cfg().rDropoff,
 					v -> cfg().dropoff = v.name(), v -> v.label, OptionImpact.HIGH),
 				intOpt("detail", "Detail Distance", "LODs within this many chunks get the best detail allowed; past it detail drops "
-					+ "step by step. Adaptive Quality protects FPS.", 4, 128, 2, 18,
+					+ "step by step. Adaptive Quality protects FPS.", 4, 256, 2, 24,
 					() -> cfg().rDetailDistance / 16, v -> cfg().detailDistance = v * 16,
 					v -> Component.literal(v + " chunks"), OptionImpact.HIGH),
 				enumOpt("hres", "Max Horizontal Resolution", "Finest LOD block size. 1 block is sharpest and the "

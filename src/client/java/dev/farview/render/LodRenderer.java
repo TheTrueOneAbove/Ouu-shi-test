@@ -120,7 +120,8 @@ public final class LodRenderer {
 		// Adaptive quality trims the detail distance, but never below ~6 chunks: the zone around you always keeps the
 		// resolution you picked.
 		double detail = cfg.rDetailDistance * zoomBoost(cfg);
-		detail = Math.max(detail * quality, Math.min(detail, 96.0));
+		// Adaptive quality may trim the full-detail zone by at most 40%: what is near you stays sharp.
+		detail = Math.max(detail * quality, Math.min(detail, Math.max(96.0, detail * 0.6)));
 		clipRadius = Math.max(0, (mc.options.getEffectiveRenderDistance() - 1) * 16);
 		growth = cfg.rDropoff.growth;
 		minLevel = cfg.rMinLevel;
