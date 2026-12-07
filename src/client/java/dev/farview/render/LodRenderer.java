@@ -254,9 +254,9 @@ public final class LodRenderer {
 		double ft = FarView.frameTimeMs();
 		double qr = (double) statQuads / Math.max(1, cfg.rQuadBudget);
 		double s = quality;
-		if (ft > target * 1.3 || qr > 1.15) s -= 0.1;
+		if (ft > target * 1.3 || qr > 1.15) s -= qr > 1.6 ? 0.2 : 0.1;
 		else if (ft < target * 1.05 && qr < 0.8) s += 0.05;
-		quality = Math.clamp(Math.round(s * 10) / 10.0, 0.3, 1.0);
+		quality = Math.clamp(Math.round(s * 10) / 10.0, 0.1, 1.0);
 	}
 
 	private long selEpoch = -1, renderEpoch;
