@@ -187,7 +187,7 @@ public final class FastGenerator {
 		if (underwater) {
 			int water = color(defaultFluid, table, biome, wx, wz);
 			out[n++] = Seg.make(seaLevel - 1, top + 1, water, 15, fluidLight(), matOf(defaultFluid, table), false, fluidTex(table));
-		} else if (trees && slope < 1.0f) {
+		} else if (trees && slope <= 1.5f) {
 			n = trees(out, n, biome, top, wx, wz, table, s, tf);
 		}
 		boolean lit = n == 0;
@@ -276,7 +276,7 @@ public final class FastGenerator {
 		return false;
 	}
 
-	private record Tree(int x, int z, int height, TreeData.Spec spec) {}
+	private record Tree(int x, int z, int height, float tint, TreeData.Spec spec) {}
 
 	/** Trees of the chunks around one node, bucketed by chunk for quick lookup. */
 	private static final class TreeField {
@@ -310,15 +310,38 @@ public final class FastGenerator {
 				java.util.List<TreeData.Spec> specs = TreeData.forBiome(biome.value());
 				if (specs.isEmpty()) continue;
 				net.minecraft.util.RandomSource r = net.minecraft.util.RandomSource.create(mix(seed, cx, cz));
+				// How many trees of which species this chunk gets.
+				java.util.ArrayList<TreeData.Spec> picks = new java.util.ArrayList<>();
 				for (TreeData.Spec sp : specs) {
-					int n = (int) sp.perChunk();
-					if (r.nextDouble() < sp.perChunk() - n) n++;
-					for (int i = 0; i < n; i++) {
-						int x = cx * 16 + r.nextInt(16), z = cz * 16 + r.nextInt(16);
-						int h = Math.max(2, sp.height().applyAsInt(r));
-						tf.buckets.computeIfAbsent(bucket(cx, cz), k -> new java.util.ArrayList<>()).add(new Tree(x, z, h, sp));
-					}
+					int cnt = (int) sp.perChunk();
+					if (r.nextDouble() < sp.perChunk() - cnt) cnt++;
+					for (int i = 0; i < cnt; i++) picks.add(sp);
 				}
+				int total = Math.min(picks.size(), 96);
+				if (total == 0) continue;
+				// Spread them over the chunk on a jittered grid instead of dropping them at random: real forests have trees
+				// with some room between them, while random placement piles them into clumps and leaves bald patches.
+				int g = (int) Math.ceil(Math.sqrt(total));
+				int[] cells = new int[g * g];
+				for (int i = 0; i < cells.length; i++) cells[i] = i;
+				for (int i = cells.length - 1; i > 0; i--) {
+					int j = r.nextInt(i + 1), t = cells[i];
+					cells[i] = cells[j];
+					cells[j] = t;
+				}
+				float cs = 16.0f / g;
+				java.util.ArrayList<Tree> list = new java.util.ArrayList<>(total);
+				for (int i = 0; i < total; i++) {
+					TreeData.Spec sp = picks.get(r.nextInt(picks.size()));
+					int cell = cells[i];
+					int x = cx * 16 + Math.min(15, (int) ((cell % g + 0.15f + 0.7f * r.nextFloat()) * cs));
+					int z = cz * 16 + Math.min(15, (int) ((cell / g + 0.15f + 0.7f * r.nextFloat()) * cs));
+					int h = Math.max(3, sp.height().applyAsInt(r));
+					// Every tree gets its own slightly different green, so a forest reads as individual trees.
+					float tint = 0.86f + 0.24f * r.nextFloat();
+					list.add(new Tree(x, z, h, tint, sp));
+				}
+				tf.buckets.put(bucket(cx, cz), list);
 			}
 		}
 		return tf;
@@ -334,7 +357,15 @@ public final class FastGenerator {
 		return (float) Math.min(0.92, cov);
 	}
 
-	private static final float[] BLOB_R = {0.3f, 0.3f, 0.2f, -0.7f, -1.2f};
+	private static int shade(int rgb, float f) {
+		int r = Math.min(255, Math.round(((rgb >> 16) & 0xFF) * f));
+		int g = Math.min(255, Math.round(((rgb >> 8) & 0xFF) * f));
+		int b = Math.min(255, Math.round((rgb & 0xFF) * f));
+		return r << 16 | g << 8 | b;
+	}
+
+	/** Round canopies: four layers (two wide, a narrower one, a small cap), as vanilla oak and birch grow them. */
+	private static final float[] BLOB_R = {-0.1f, -0.1f, -0.9f, -1.5f};
 
 	/**
 	 * Fake trees: a trunk and a species-shaped canopy for each tree in {@link #buildTrees}, so forests have the real
@@ -351,13 +382,14 @@ public final class FastGenerator {
 			for (TreeData.Spec sp : specs) if (sp.perChunk() > best.perChunk()) best = sp;
 			int height = Math.max(4, best.height().applyAsInt(net.minecraft.util.RandomSource.create(hash(wx * 7, wz * 13))));
 			int canopy = Math.max(3, height * 2 / 3);
-			int rgb = color(best.leaves(), table, biome, wx, wz);
+			int rgb = shade(color(best.leaves(), table, biome, wx, wz), 0.86f + 0.24f * ((hash(wx * 3, wz * 5) & 0xFF) / 255f));
 			out[n++] = Seg.make(top + height, top + height - canopy + 1, rgb, 15, 0, Seg.MAT_LEAVES, false, table.tex(best.leaves()));
 			return n;
 		}
 		double slack = (s - 1) / 2.0;
 		int bestHi = Integer.MIN_VALUE, bestLo = 0;
 		Tree bestTree = null, trunkTree = null;
+		int trunkLo = 1;
 		int cx = Math.floorDiv(wx, 16), cz = Math.floorDiv(wz, 16);
 		for (int j = -1; j <= 1; j++) {
 			for (int i = -1; i <= 1; i++) {
@@ -365,9 +397,12 @@ public final class FastGenerator {
 				if (list == null) continue;
 				for (int q = 0, m = list.size(); q < m; q++) {
 					Tree t = list.get(q);
-					double d = Math.max(0, Math.hypot(wx - t.x, wz - t.z) - slack);
 					TreeData.Spec sp = t.spec;
 					double R = sp.radius() + 0.4;
+					double dx = wx - t.x, dz = wz - t.z, reach = R + 0.8 + slack;
+					double d2 = dx * dx + dz * dz;
+					if (d2 > reach * reach) continue;
+					double d = Math.max(0, Math.sqrt(d2) - slack);
 					int height = t.height, lo, hi;
 					switch (sp.shape()) {
 						case TreeData.CONE -> {
@@ -388,14 +423,17 @@ public final class FastGenerator {
 							hi = Integer.MIN_VALUE;
 							for (int k = 0; k < BLOB_R.length; k++) {
 								if (R + BLOB_R[k] >= d) {
-									lo = Math.min(lo, height - 3 + k);
-									hi = Math.max(hi, height - 3 + k);
+									lo = Math.min(lo, height - 2 + k);
+									hi = Math.max(hi, height - 2 + k);
 								}
 							}
 							if (hi == Integer.MIN_VALUE) continue;
 						}
 					}
-					if (d <= 0.5) trunkTree = t;
+					if (d <= 0.5) {
+						trunkTree = t;
+						trunkLo = lo;
+					}
 					if (hi > bestHi) {
 						bestHi = hi;
 						bestLo = lo;
@@ -406,14 +444,25 @@ public final class FastGenerator {
 		}
 		if (bestTree == null) return n;
 		TreeData.Spec sp = bestTree.spec;
-		out[n++] = Seg.make(top + bestHi, top + Math.max(1, bestLo), color(sp.leaves(), table, biome, wx, wz), 15, 0,
-			Seg.MAT_LEAVES, false, table.tex(sp.leaves()));
+		int leaf = shade(color(sp.leaves(), table, biome, wx, wz), bestTree.tint);
+		int lt = table.tex(sp.leaves());
+		int lo = top + Math.max(1, bestLo), hi = top + bestHi;
+		if (s <= 2 && hi - lo >= 2) {
+			// Darker underside: the lower half of the canopy gets less sky light, like real leaf shade.
+			int mid = (lo + hi) >> 1;
+			out[n++] = Seg.make(hi, mid + 1, leaf, 15, 0, Seg.MAT_LEAVES, false, lt);
+			out[n++] = Seg.make(mid, lo, shade(leaf, 0.86f), 11, 0, Seg.MAT_LEAVES, false, lt);
+		} else {
+			out[n++] = Seg.make(hi, lo, leaf, 15, 0, Seg.MAT_LEAVES, false, lt);
+		}
 		if (trunkTree != null) {
-			// The trunk runs from the ground up to where the trunk's own canopy starts.
-			int canopyLo = trunkTree == bestTree ? bestLo : Math.max(1, trunkTree.height - 3);
-			if (canopyLo - 1 >= 1) {
+			// The trunk runs from the ground up to the bottom of its own canopy, but never into the leaves drawn above it
+			// (overlapping segments are invalid).
+			int trunkTop = Math.min(trunkLo, Math.max(1, bestLo)) - 1;
+			if (trunkTop >= 1) {
 				BlockState log = trunkTree.spec.log();
-				out[n++] = Seg.make(top + canopyLo - 1, top + 1, color(log, table, biome, wx, wz), 13, 0, Seg.MAT_SOLID, false, table.tex(log));
+				out[n++] = Seg.make(top + trunkTop, top + 1, shade(color(log, table, biome, wx, wz), 0.92f + 0.16f * (trunkTree.tint - 0.86f) / 0.24f), 13, 0,
+					Seg.MAT_SOLID, false, table.tex(log));
 			}
 		}
 		return n;
