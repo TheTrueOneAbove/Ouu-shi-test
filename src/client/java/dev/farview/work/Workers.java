@@ -70,8 +70,8 @@ public final class Workers {
 	private static void throttle() throws InterruptedException {
 		int limit = FarView.config().rThrottleMs;
 		if (limit <= 0) return;
-		// Up to ~40ms of back-off while frame time is over budget.
-		for (int i = 0; i < 10 && FarView.frameTimeMs() > limit; i++) Thread.sleep(4);
+		// Short back-off while frame time is over budget (kept small so loading never stalls completely).
+		for (int i = 0; i < 3 && FarView.frameTimeMs() > limit; i++) Thread.sleep(4);
 	}
 
 	public void shutdown() {

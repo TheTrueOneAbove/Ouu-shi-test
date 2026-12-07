@@ -214,6 +214,8 @@ public final class LodRenderer {
 		return clipRadius > 0 && camY < 64 + clipRadius * 0.5 && farthestCorner(level, x, z) < clipRadius;
 	}
 
+	private int[] order = new int[1024];
+	private long[] sortKeys = new long[1024];
 	private boolean borderOn;
 	private double bMinX, bMaxX, bMinZ, bMaxZ;
 
@@ -422,18 +424,16 @@ public final class LodRenderer {
 		boolean fewDraws = !perNode && !(backend.supportsIndirect() && FarView.config().allowIndirectDraw);
 		// Near to far: lets early depth rejection skip hidden far geometry (Adreno LRZ, desktop early-Z).
 		int n = draw.size();
-		Integer[] order = new Integer[n];
-		double[] dist = new double[n];
+		if (order.length < n) order = new int[Math.max(n, order.length * 2)];
+		if (sortKeys.length < n) sortKeys = new long[Math.max(n, sortKeys.length * 2)];
+		// Primitive sort: key = (distance or gpu offset) in the high bits, node index in the low 20 bits.
 		for (int i = 0; i < n; i++) {
-			order[i] = i;
 			LodNode d = draw.get(i);
-			dist[i] = horizDist(d.level, d.x, d.z);
+			long k = fewDraws ? Math.max(0, d.gpuOffset) / Arena.ALIGN : (long) (horizDist(d.level, d.x, d.z) * 16.0);
+			sortKeys[i] = (k << 20) | i;
 		}
-		if (fewDraws) {
-			java.util.Arrays.sort(order, (a, b) -> Long.compare(draw.get(a).gpuOffset, draw.get(b).gpuOffset));
-		} else {
-			java.util.Arrays.sort(order, (a, b) -> Double.compare(dist[a], dist[b]));
-		}
+		java.util.Arrays.sort(sortKeys, 0, n);
+		for (int i = 0; i < n; i++) order[i] = (int) (sortKeys[i] & 0xFFFFF);
 
 		// Absolute puts are bounds-checked against the limit, which the previous frame shrank.
 		uniforms.clear();

@@ -23,7 +23,7 @@ public final class FarView {
 	public static final String MOD_ID = "farview";
 	public static final Logger LOG = LoggerFactory.getLogger("FarView");
 
-	private static FarViewConfig config;
+	private static volatile FarViewConfig config;
 	private static Workers workers;
 	private static LodWorld world;
 	private static ClientLevel worldLevel;

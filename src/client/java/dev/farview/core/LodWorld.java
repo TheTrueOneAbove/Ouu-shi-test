@@ -93,6 +93,19 @@ public final class LodWorld {
 
 	private void load(LodNode n) {
 		if (closed) return;
+		try {
+			load0(n);
+		} catch (Throwable e) {
+			// Never leave a node stuck in LOADING: treat it as empty so the renderer does not wait on it forever.
+			FarView.LOG.warn("LOD load failed for {}", NodeKey.str(n.key), e);
+			synchronized (n) {
+				if (n.data == null) n.data = NodeData.EMPTY;
+			}
+			n.state.set(LodNode.READY);
+		}
+	}
+
+	private void load0(LodNode n) {
 		long t0 = System.nanoTime();
 		NodeData disk = null;
 		if (n.data == null) disk = storage.read(n.key);
