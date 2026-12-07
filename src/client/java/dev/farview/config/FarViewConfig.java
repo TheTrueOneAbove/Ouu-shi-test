@@ -57,6 +57,8 @@ public final class FarViewConfig {
 	public boolean zoomDetail = true;
 	/** Extend fog to the LOD distance instead of the vanilla render distance. */
 	public boolean extendFog = true;
+	/** Never draw or generate LODs beyond the world border. */
+	public boolean limitToWorldBorder = true;
 	/** Pause background work while frame times are above this many ms (0 = never). */
 	public int throttleFrameMs = -1;
 	/** Use GPU indirect multi-draw when the device supports it. */
@@ -92,10 +94,10 @@ public final class FarViewConfig {
 	/** Visual presets. AUTO uses the device profile. */
 	public enum Quality {
 		AUTO("Auto (device)", 0, 0, null, null, 1, -1, -1, 1),
-		LOW("Low", 64, 96, VerticalQuality.LOW, Dropoff.LOW, 2, 0, 0, 0),
-		MEDIUM("Medium", 128, 192, VerticalQuality.MEDIUM, Dropoff.MEDIUM, 1, 100, 70, 1),
-		HIGH("High", 256, 320, VerticalQuality.HIGH, Dropoff.HIGH, 1, 100, 100, 2),
-		EXTREME("Extreme", 512, 512, VerticalQuality.EXTREME, Dropoff.EXTREME, 1, 100, 100, 2);
+		LOW("Low", 64, 112, VerticalQuality.LOW, Dropoff.LOW, 2, 0, 0, 0),
+		MEDIUM("Medium", 128, 256, VerticalQuality.MEDIUM, Dropoff.HIGH, 1, 100, 80, 2),
+		HIGH("High", 256, 416, VerticalQuality.HIGH, Dropoff.HIGH, 1, 100, 100, 2),
+		EXTREME("Extreme", 512, 640, VerticalQuality.EXTREME, Dropoff.EXTREME, 1, 100, 100, 2);
 
 		public final String label;
 		final int chunks, detail, hres, texture, shading, gen;
@@ -248,7 +250,7 @@ public final class FarViewConfig {
 			case SNAPDRAGON_8_ELITE -> {
 				// 2 prime Oryon cores + 6 performance cores. Keep the prime cores free for the render and
 				// server threads; 3 workers at low priority keeps sustained clocks without thermal throttling.
-				chunks = 128; detail = 224; workers = 3; uploadKb = 1536; maxMb = 384; initMb = 48; segs = 10; throttle = 24; step = 2;
+				chunks = 128; detail = 288; workers = 3; uploadKb = 2048; maxMb = 384; initMb = 48; segs = 10; throttle = 24; step = 2;
 			}
 			case MOBILE_HIGH -> {
 				chunks = 96; detail = 128; workers = 3; uploadKb = 1024; maxMb = 256; initMb = 32; segs = 8; throttle = 26; step = 1;
@@ -257,7 +259,7 @@ public final class FarViewConfig {
 				chunks = 64; detail = 96; workers = 2; uploadKb = 512; maxMb = 128; initMb = 16; segs = 6; throttle = 30; step = 0;
 			}
 			default -> {
-				chunks = 256; detail = 320; workers = Math.max(2, Math.min(8, dev.cpuCores / 2)); uploadKb = 8192; maxMb = 1536; initMb = 96; segs = 16; throttle = 0; step = 2;
+				chunks = 256; detail = 416; workers = Math.max(2, Math.min(8, dev.cpuCores / 2)); uploadKb = 8192; maxMb = 1536; initMb = 96; segs = 16; throttle = 0; step = 2;
 			}
 		}
 		Quality q = rQuality = Quality.parse(quality);

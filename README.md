@@ -251,3 +251,10 @@ applies the changes immediately, and **Cancel** throws them away.
 
 Jars are written to `build/libs/`. Shared code lives in `src/client/java`. The small per-version layer
 (GPU backend, render hooks, shaders) is in `src/v26_3` and `src/v26_2`.
+
+## Latest changes
+
+- **Video Settings tab:** with Sodium installed, FarView has its own tab in Video Settings (Quality, Appearance, Generation, Performance pages), like Iris. The Mod Menu button and `/farview` still open the standalone menu.
+- **Hole fix:** with a low vanilla render distance, LODs now also fill the area directly below you when you are high up (vanilla's render distance is spherical, so the terrain under you is out of its range).
+- **World border:** LODs stop at the world border (setting: Limit to World Border).
+- **Quality:** higher default detail distances for every preset, finer generation on Medium and up, faster default uploads on Snapdragon 8 Elite.

@@ -96,6 +96,14 @@ public final class LodRenderer {
 		updateOrigin(world);
 
 		int lodRadius = cfg.rLodDistanceBlocks;
+		borderOn = false;
+		if (cfg.limitToWorldBorder) {
+			var wb = level.getWorldBorder();
+			if (wb.getSize() < 5.0E7) {
+				borderOn = true;
+				bMinX = wb.getMinX(); bMaxX = wb.getMaxX(); bMinZ = wb.getMinZ(); bMaxZ = wb.getMaxZ();
+			}
+		}
 		// Zooming in (Zoomify, OptiFine zoom, ...) narrows the FOV: terrain gets that much bigger on screen, so
 		// it needs that much more detail, like Distant Horizons does. Distances are scaled, not the settings.
 		double baseFov = Math.max(30, mc.options.fov().get());
@@ -195,8 +203,19 @@ public final class LodRenderer {
 
 	/** True if this area needs nothing from us: out of range, or fully covered by vanilla terrain. */
 	private boolean covered(int level, int x, int z, int lodRadius) {
-		return horizDist(level, x, z) > lodRadius || (clipRadius > 0 && farthestCorner(level, x, z) < clipRadius);
+		if (borderOn) {
+			int span = NodeKey.span(level);
+			double minX = (double) x * span, minZ = (double) z * span;
+			if (minX >= bMaxX || minX + span <= bMinX || minZ >= bMaxZ || minZ + span <= bMinZ) return true;
+		}
+		if (horizDist(level, x, z) > lodRadius) return true;
+		// Vanilla only draws what is within its (spherical) render distance. High above the ground the terrain below
+		// is out of that range, so only skip areas when the camera is low enough for vanilla to be drawing them.
+		return clipRadius > 0 && camY < 64 + clipRadius * 0.5 && farthestCorner(level, x, z) < clipRadius;
 	}
+
+	private boolean borderOn;
+	private double bMinX, bMaxX, bMinZ, bMaxZ;
 
 	private double growth = 2.0;
 	private int minLevel;

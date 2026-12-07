@@ -59,7 +59,7 @@ float hash(ivec2 c) {
 void main() {
 #ifdef LOD_CLIP
     // Inside vanilla's render distance the real chunks are drawn; LODs only fill what is still missing.
-    if (dot(vRel.xz, vRel.xz) < LodOrigin.w * LodOrigin.w) discard;
+    if (dot(vRel, vRel) < LodOrigin.w * LodOrigin.w) discard; // spherical: vanilla culls far-below chunks too
 #endif
     float mat = vColor.a;
     int face = int(vInfo.y);

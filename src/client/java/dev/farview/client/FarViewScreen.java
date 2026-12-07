@@ -120,6 +120,8 @@ public final class FarViewScreen extends Screen {
 					"Let LODs cast shadows in shader packs (needs Iris). Turn off if shadows cost too much FPS.");
 				row("Extend Fog to LOD Edge", toggle(cfg.extendFog, v -> cfg.extendFog = v),
 					"Moves the distance fog out to the end of the LODs.");
+				row("Limit to World Border", toggle(cfg.limitToWorldBorder, v -> cfg.limitToWorldBorder = v),
+					"LODs never extend past the world border.");
 				row("Cave Culling", toggle(cfg.caveCulling, v -> cfg.caveCulling = v),
 					"Fills underground air pockets so they cost no triangles.");
 			}
@@ -236,6 +238,7 @@ public final class FarViewScreen extends Screen {
 		to.zoomDetail = from.zoomDetail;
 		to.lodShadows = from.lodShadows;
 		to.extendFog = from.extendFog;
+		to.limitToWorldBorder = from.limitToWorldBorder;
 		to.throttleFrameMs = from.throttleFrameMs;
 		to.allowIndirectDraw = from.allowIndirectDraw;
 	}
