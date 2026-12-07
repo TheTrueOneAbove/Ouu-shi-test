@@ -21,9 +21,10 @@ Do not run FarView alongside Distant Horizons or Voxy; they draw the same thing.
 
 FarView hooks the *call* that draws opaque terrain, not the vanilla terrain renderer itself. That means
 it also works when **Sodium** (or another mod) replaces the terrain renderer. Its fog change runs before
-Sodium reads the fog, so real chunks and LODs blend the same way. It has been checked against a mobile
-pack with Sodium, Lithium, ImmediatelyFast, ModernFix, FerriteCore, EntityCulling, MoreCulling,
-BadOptimizations, ScalableLux and Mod Menu, running under DroidBridge with MobileGlues.
+Sodium reads the fog, so real chunks and LODs blend the same way. The hooks were checked against
+Sodium 0.9.4's source. The other mods in a typical mobile pack (Lithium, ImmediatelyFast, ModernFix,
+FerriteCore, EntityCulling, MoreCulling, BadOptimizations, ScalableLux, Mod Menu) don't touch the
+code FarView hooks.
 
 ## Settings menu
 
