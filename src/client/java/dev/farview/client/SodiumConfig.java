@@ -73,6 +73,10 @@ public final class SodiumConfig implements ConfigEntryPoint {
 					+ "world generator for every block near you.", GenDetail.class, GenDetail.BALANCED, () -> cfg().rGenDetail,
 					v -> cfg().generationDetail = v.name(), v -> v.label, OptionImpact.MEDIUM)),
 			group(
+				boolOpt("autogen", "Auto-Generate LODs", "On: unexplored terrain is generated as you move. Off: only saved LODs "
+					+ "and LODs from chunks you load are shown (best for performance).", true,
+					() -> cfg().generator, v -> cfg().generator = v)),
+			group(
 				enumOpt("dropoff", "Detail Drop-off", "How quickly detail falls off with distance. Higher keeps fine "
 					+ "detail further away.", Dropoff.class, Dropoff.MEDIUM, () -> cfg().rDropoff,
 					v -> cfg().dropoff = v.name(), v -> v.label, OptionImpact.HIGH),
@@ -106,8 +110,8 @@ public final class SodiumConfig implements ConfigEntryPoint {
 					() -> cfg().zoomDetail, v -> cfg().zoomDetail = v))));
 		m.addPage(page("Generation",
 			group(
-				boolOpt("gen", "Generate Unexplored Terrain", "Builds LODs for land you have not visited from the world "
-					+ "generator (singleplayer).", true, () -> cfg().generator, v -> cfg().generator = v),
+				boolOpt("thin", "Skip Thin Blocks", "Leaves fences, bamboo, panes, ladders, doors and similar blocks out of "
+					+ "LODs; they only show as real blocks up close.", true, () -> cfg().skipThinBlocks, v -> cfg().skipThinBlocks = v),
 				boolOpt("border", "Limit to World Border", "LODs never extend past the world border.", true,
 					() -> cfg().limitToWorldBorder, v -> cfg().limitToWorldBorder = v),
 				boolOpt("trees", "Fake Trees", "Adds simplified tree canopies to generated forests.", true,

@@ -73,6 +73,28 @@ public final class FarViewClient implements ClientModInitializer {
 					FarView.reloadConfig();
 					return say(c, "LOD distance set to " + cfg.lodDistanceChunks + " chunks");
 				})))
+				.then(literal("autogen").executes(c -> {
+					FarViewConfig cfg = FarView.config();
+					cfg.generator = !cfg.generator;
+					cfg.save();
+					FarView.reloadConfig();
+					return say(c, "Auto-generating LODs " + (cfg.generator ? "on" : "off (only LODs you have visited or saved are shown)"));
+				}))
+				.then(literal("seed")
+					.then(literal("clear").executes(c -> {
+						FarViewConfig cfg = FarView.config();
+						cfg.serverSeeds.remove(FarView.currentWorldId());
+						cfg.save();
+						FarView.reloadConfig();
+						return say(c, "Seed forgotten for this server");
+					}))
+					.then(argument("seed", com.mojang.brigadier.arguments.LongArgumentType.longArg()).executes(c -> {
+						FarViewConfig cfg = FarView.config();
+						cfg.serverSeeds.put(FarView.currentWorldId(), com.mojang.brigadier.arguments.LongArgumentType.getLong(c, "seed"));
+						cfg.save();
+						FarView.reloadConfig();
+						return say(c, "Seed saved: LODs for this server are now generated from it (vanilla Overworld/Nether only)");
+					})))
 				.then(presetCommand())
 				.then(literal("purge").executes(c -> {
 					FarView.purge();

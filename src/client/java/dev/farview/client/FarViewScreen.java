@@ -80,6 +80,10 @@ public final class FarViewScreen extends Screen {
 					rebuildWidgets();
 				}).build(), "Low / Medium / High / Extreme, or Auto (tuned for this device). Sets everything below; changing "
 					+ "one of those afterwards makes it Custom. Click again to reset.");
+				row("Auto-Generate LODs", toggle(cfg.generator, v -> cfg.generator = v),
+					"On: unexplored terrain is generated automatically as you move. Off: nothing is generated; you only see "
+					+ "LODs that were already saved, and LODs still fill in from chunks you load. Turn off if constant "
+					+ "generation hurts performance.");
 				row("LODs Enabled", toggle(cfg.enabled, v -> cfg.enabled = v), "Master switch for all far terrain.");
 				row("LOD Render Distance", slider(16, 1024, 16, true, " chunks",
 					() -> cfg.lodDistanceChunks, v -> cfg.lodDistanceChunks = v),
@@ -126,8 +130,8 @@ public final class FarViewScreen extends Screen {
 					"Fills underground air pockets so they cost no triangles.");
 			}
 			case GENERATION -> {
-				row("Generate Unexplored Terrain", toggle(cfg.generator, v -> cfg.generator = v),
-					"Builds LODs for land you have not visited from the world generator (singleplayer).");
+				row("Skip Thin Blocks", toggle(cfg.skipThinBlocks, v -> cfg.skipThinBlocks = v),
+					"Leaves fences, bamboo, panes, ladders, doors, vines and similar blocks out of LODs; they only appear as real blocks up close.");
 				row("Fake Trees", toggle(cfg.fakeTrees, v -> cfg.fakeTrees = v),
 					"Adds simplified tree canopies to generated forests.");
 				row("Delete Stored LODs", Button.builder(Component.literal(purgeArmed ? "Click again to confirm" : "Delete (this dimension)"), b -> {
@@ -239,6 +243,8 @@ public final class FarViewScreen extends Screen {
 		to.lodShadows = from.lodShadows;
 		to.extendFog = from.extendFog;
 		to.limitToWorldBorder = from.limitToWorldBorder;
+		to.skipThinBlocks = from.skipThinBlocks;
+		to.serverSeeds = from.serverSeeds;
 		to.throttleFrameMs = from.throttleFrameMs;
 		to.allowIndirectDraw = from.allowIndirectDraw;
 	}

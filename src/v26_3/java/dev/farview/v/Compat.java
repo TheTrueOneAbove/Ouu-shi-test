@@ -1,7 +1,6 @@
 package dev.farview.v;
 
 import net.minecraft.core.Holder;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeResolver;
 import net.minecraft.world.level.levelgen.RandomState;
@@ -14,8 +13,8 @@ public final class Compat {
 		Holder<Biome> get(int qx, int qy, int qz);
 	}
 
-	public static BiomeSampler biomeSampler(ServerLevel level, RandomState random) {
-		BiomeResolver resolver = level.getChunkSource().getGenerator().getBiomeSource().createUncachedResolver(random);
+	public static BiomeSampler biomeSampler(net.minecraft.world.level.chunk.ChunkGenerator generator, RandomState random) {
+		BiomeResolver resolver = generator.getBiomeSource().createUncachedResolver(random);
 		return resolver::getNoiseBiome;
 	}
 }

@@ -38,6 +38,7 @@ public final class FarView {
 		config = FarViewConfig.load();
 		// Resolve now from the CPU-side profile; refined once the GPU is known (first rendered frame).
 		config.resolve(DeviceProfile.get());
+		dev.farview.color.BlockColors.skipThin = config.skipThinBlocks;
 		LOG.info("FarView starting on {}", DeviceProfile.get());
 	}
 
@@ -140,6 +141,11 @@ public final class FarView {
 		FastGenerator gen = null;
 		try {
 			gen = FastGenerator.create(mc.getSingleplayerServer(), level.dimension());
+			if (gen == null && mc.getSingleplayerServer() == null) {
+				// Multiplayer: no world generator to ask, but with the server's seed the vanilla terrain can be computed.
+				Long seed = config.serverSeeds.get(worldId(mc));
+				if (seed != null) gen = FastGenerator.fromSeed(seed, level.dimension(), level.getMinY(), level.getHeight());
+			}
 		} catch (Throwable t) {
 			LOG.warn("LOD generator unavailable for {}", dim, t);
 		}
@@ -214,8 +220,16 @@ public final class FarView {
 		if (w != null) w.remeshAll();
 	}
 
+	public static String currentWorldId() {
+		return worldId(Minecraft.getInstance());
+	}
+
 	public static void reloadConfig() {
 		FarViewConfig fresh = FarViewConfig.load();
+		if (dev.farview.color.BlockColors.skipThin != fresh.skipThinBlocks) {
+			dev.farview.color.BlockColors.skipThin = fresh.skipThinBlocks;
+			dev.farview.color.BlockColors.invalidate();
+		}
 		fresh.resolve(DeviceProfile.get());
 		config = fresh;
 		// Give the renderer another chance after a settings change.

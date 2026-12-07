@@ -1,7 +1,6 @@
 package dev.farview.v;
 
 import net.minecraft.core.Holder;
-import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.BiomeSource;
 import net.minecraft.world.level.biome.Climate;
@@ -15,8 +14,8 @@ public final class Compat {
 		Holder<Biome> get(int qx, int qy, int qz);
 	}
 
-	public static BiomeSampler biomeSampler(ServerLevel level, RandomState random) {
-		BiomeSource source = level.getChunkSource().getGenerator().getBiomeSource();
+	public static BiomeSampler biomeSampler(net.minecraft.world.level.chunk.ChunkGenerator generator, RandomState random) {
+		BiomeSource source = generator.getBiomeSource();
 		Climate.Sampler sampler = random.sampler();
 		return (x, y, z) -> source.getNoiseBiome(x, y, z, sampler);
 	}
