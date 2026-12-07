@@ -276,5 +276,6 @@ Jars are written to `build/libs/`. Shared code lives in `src/client/java`. The s
 ## Servers
 On a multiplayer server Vantage asks for the world seed once with `/seed` (toggle: *Fetch Server Seed*; the reply is hidden from chat) and then generates LODs from it like singleplayer. If you can't run `/seed`, set it with `/vantage seed <seed>`; otherwise LODs come from chunks you load.
 
-## 1.20.1 Forge
-Not included yet: the Forge toolchain (maven.minecraftforge.net) is unreachable from the build environment, so a Forge build can't be compiled or remapped here. `reference-mods/` holds the Embeddium and Oculus 1.20.1 jars for that port.
+
+## Forge 1.20.1
+`vantage-forge/` is the Forge 1.20.1 port (Embeddium settings page, Oculus-aware). It needs ForgeGradle, so it builds in GitHub Actions (`.github/workflows/vantage-forge.yml`); the latest build is in `dist/`. Untested in-game.
