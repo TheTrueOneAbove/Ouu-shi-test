@@ -605,6 +605,12 @@ public final class LodRenderer {
 
 	private boolean waterPending;
 
+	/** Called from Iris' shadow pass: draw the LODs that are away from the real chunks into the shadow map. */
+	public void drawShadow(org.joml.Matrix4f modelView, org.joml.Matrix4f projection, double cx, double cy, double cz) {
+		if (!active || batchCount == 0 || !FarView.config().lodShadows) return;
+		backend.drawShadow(batches, batchCount, cmdArray, modelView, projection, (float) (camX - cx), (float) (camY - cy), (float) (camZ - cz));
+	}
+
 	public void reset() {
 		for (LodNode n : new ArrayList<>(onGpu)) {
 			freeGpu(n);

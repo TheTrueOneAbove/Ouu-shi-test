@@ -85,11 +85,40 @@ public final class IrisCompat {
 				"assignPipeline", MethodType.methodType(void.class, RenderPipeline.class, programs));
 			assign.invoke(api, solid, enumValue(programs, "TERRAIN_SOLID"));
 			assign.invoke(api, water, enumValue(programs, "TRANSLUCENT"));
+			assignShadow(solid);
 			return true;
 		} catch (Throwable t) {
 			broken = true;
 			FarView.LOG.warn("Could not register LOD pipelines with Iris; LODs stay hidden while a shader pack is on", t);
 			return false;
+		}
+	}
+
+	/** Draws into the shadow map: modelView, projection, camera x, y, z. */
+	public interface ShadowDraw {
+		void draw(org.joml.Matrix4f modelView, org.joml.Matrix4f projection, double x, double y, double z);
+	}
+
+	/**
+	 * Let the pack's shadow program draw the LODs, and call back during its shadow pass. Failure only means no
+	 * LOD shadows; everything else keeps working.
+	 */
+	private static void assignShadow(RenderPipeline solid) {
+		try {
+			Class<?> programs = Class.forName("net.irisshaders.iris.api.v0.IrisShadowProgram");
+			MethodHandles.publicLookup().findVirtual(Class.forName("net.irisshaders.iris.api.v0.IrisApi"), "assignPipelineShadow",
+				MethodType.methodType(void.class, RenderPipeline.class, programs)).invoke(api, solid, enumValue(programs, "SHADOW"));
+			Class<?> cb = Class.forName("net.irisshaders.iris.api.v0.IrisShadowRenderCallback");
+			Object proxy = java.lang.reflect.Proxy.newProxyInstance(cb.getClassLoader(), new Class<?>[]{cb}, (p, m, a) -> {
+				if (m.getName().equals("renderShadow") && a != null && a.length == 6) {
+					FarView.drawShadow((org.joml.Matrix4f) a[0], (org.joml.Matrix4f) a[1], (Double) a[2], (Double) a[3], (Double) a[4]);
+				}
+				return null;
+			});
+			MethodHandles.publicLookup().findVirtual(Class.forName("net.irisshaders.iris.api.v0.IrisApi"), "registerShadowRenderCallback",
+				MethodType.methodType(void.class, cb)).invoke(api, proxy);
+		} catch (Throwable t) {
+			FarView.LOG.warn("Could not register LOD shadows with Iris; LODs will not cast shadows", t);
 		}
 	}
 

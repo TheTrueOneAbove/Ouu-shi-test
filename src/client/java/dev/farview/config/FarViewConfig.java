@@ -51,6 +51,8 @@ public final class FarViewConfig {
 	public String generationDetail = "";
 	/** Finest horizontal LOD resolution in blocks: 1, 2, 4, 8 or 16; -1 = from the preset. */
 	public int horizontalResolution = -1;
+	/** Let LODs cast shadows in shader packs (Iris). */
+	public boolean lodShadows = true;
 	/** More LOD detail while zoomed in (Zoomify, OptiFine zoom, ...), like Distant Horizons. */
 	public boolean zoomDetail = true;
 	/** Extend fog to the LOD distance instead of the vanilla render distance. */
