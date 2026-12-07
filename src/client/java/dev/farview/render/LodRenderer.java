@@ -116,22 +116,35 @@ public final class LodRenderer {
 		fwdZ = fl < 1e-4 ? 0 : fwdZ / fl;
 		double aspect = (double) mc.getWindow().getWidth() / Math.max(1, mc.getWindow().getHeight());
 		halfView = Math.atan(Math.tan(Math.toRadians(camera.getFov()) / 2) * aspect) + 0.2;
-		double detail = cfg.rDetailDistance / zoom;
+		govern(cfg);
+		double detail = cfg.rDetailDistance / zoom * Math.round(quality * 20) / 20.0;
 		clipRadius = Math.max(0, (mc.options.getEffectiveRenderDistance() - 1) * 16);
-
-		// ---- Select nodes ----
-		draw.clear();
-		drawClip.clear();
-		int top = 0;
 		growth = cfg.rDropoff.growth;
 		minLevel = cfg.rMinLevel;
-		while (top < NodeKey.MAX_LEVEL && splitDistance(top + 1, detail) < lodRadius) top++;
-		int span = NodeKey.span(top);
-		int x0 = (int) Math.floor((camX - lodRadius) / span), x1 = (int) Math.floor((camX + lodRadius) / span);
-		int z0 = (int) Math.floor((camZ - lodRadius) / span), z1 = (int) Math.floor((camZ + lodRadius) / span);
-		for (int x = x0; x <= x1; x++) {
-			for (int z = z0; z <= z1; z++) {
-				select(world, top, x, z, lodRadius, detail);
+		for (int i = 0; i < growPow.length; i++) growPow[i] = Math.pow(growth, i);
+
+		// ---- Select nodes ----
+		// The selection only changes when the camera moves a little, the settings change, or some LOD data or GPU
+		// memory changed. Otherwise last frame's list is still right, which saves walking thousands of nodes per frame.
+		long epoch = world.epoch.get() * 31 + renderEpoch;
+		double mdx = camX - selX, mdy = camY - selY, mdz = camZ - selZ;
+		boolean reselect = epoch != selEpoch || mdx * mdx + mdy * mdy + mdz * mdz >= 4.0 || detail != selDetail
+			|| lodRadius != selRadius || clipRadius != selClip || zoom != selZoom || borderOn != selBorder
+			|| (zoom < 0.85 && Math.abs(fwdX - selFx) + Math.abs(fwdZ - selFz) > 0.05);
+		if (reselect) {
+			selEpoch = epoch; selX = camX; selY = camY; selZ = camZ; selDetail = detail; selRadius = lodRadius;
+			selClip = clipRadius; selZoom = zoom; selBorder = borderOn; selFx = fwdX; selFz = fwdZ;
+			draw.clear();
+			drawClip.clear();
+			int top = 0;
+			while (top < NodeKey.MAX_LEVEL && splitDistance(top + 1, detail) < lodRadius) top++;
+			int span = NodeKey.span(top);
+			int x0 = (int) Math.floor((camX - lodRadius) / span), x1 = (int) Math.floor((camX + lodRadius) / span);
+			int z0 = (int) Math.floor((camZ - lodRadius) / span), z1 = (int) Math.floor((camZ + lodRadius) / span);
+			for (int x = x0; x <= x1; x++) {
+				for (int z = z0; z <= z1; z++) {
+					select(world, top, x, z, lodRadius, detail);
+				}
 			}
 		}
 
@@ -219,12 +232,40 @@ public final class LodRenderer {
 	private boolean borderOn;
 	private double bMinX, bMaxX, bMinZ, bMaxZ;
 
+	// ---- Adaptive quality ----
+	/** 0.3 .. 1.0: how much of the configured detail distance is used right now. */
+	private double quality = 1.0;
+	private int govFrames;
+	public double quality() { return quality; }
+
+	private void govern(FarViewConfig cfg) {
+		if (!cfg.adaptiveQuality) {
+			quality = 1.0;
+			return;
+		}
+		if (++govFrames < 6) return;
+		govFrames = 0;
+		double target = 1000.0 / Math.max(20, cfg.targetFps);
+		double ft = FarView.frameTimeMs();
+		double qr = (double) statQuads / Math.max(1, cfg.rQuadBudget);
+		double s = quality;
+		if (ft > target * 1.1 || qr > 1.0) s -= Math.min(0.08, 0.02 * Math.max(ft / target, qr));
+		else if (ft < target * 0.9 && qr < 0.85) s += 0.01;
+		quality = Math.clamp(s, 0.3, 1.0);
+	}
+
+	private long selEpoch = -1, renderEpoch;
+	private double selX, selY, selZ, selDetail, selZoom, selFx, selFz;
+	private int selRadius, selClip;
+	private boolean selBorder;
+	private final double[] growPow = new double[NodeKey.MAX_LEVEL + 2];
+
 	private double growth = 2.0;
 	private int minLevel;
 
 	/** Nodes of this level split into finer children closer than this (blocks). Set by the detail drop-off. */
 	private double splitDistance(int level, double detail) {
-		return detail * Math.pow(growth, level - 1);
+		return detail * growPow[Math.min(growPow.length - 1, level - 1)];
 	}
 
 	private double zoom = 1.0, fwdX, fwdZ, halfView = 3.2;
@@ -353,6 +394,7 @@ public final class LodRenderer {
 		n.maxY = m.maxY;
 		n.gpuVersion = m.dataVersion;
 		n.gpuOrigin = m.originId;
+		renderEpoch++;
 		if (bytes > 0) onGpu.add(n);
 		return true;
 	}
@@ -388,6 +430,7 @@ public final class LodRenderer {
 	}
 
 	private void freeGpu(LodNode n) {
+		renderEpoch++;
 		if (n.gpuOffset >= 0 && n.gpuBytes > 0) {
 			arena.free(n.gpuOffset, n.gpuBytes);
 		}
