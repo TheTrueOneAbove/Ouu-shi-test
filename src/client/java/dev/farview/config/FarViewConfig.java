@@ -210,6 +210,14 @@ public final class FarViewConfig {
 		}
 	}
 
+	/**
+	 * Generator sample spacing for a level. The finest level the Max Horizontal Resolution allows (1 or 2 blocks) is
+	 * always sampled column by column, so "1 block" really is 1-block terrain; coarser levels follow LOD Quality.
+	 */
+	public int genStep(int level) {
+		return level == rMinLevel && level <= 1 ? 1 : rGenDetail.step(level);
+	}
+
 	/** True when a visual setting overrides the preset. */
 	public boolean customized() {
 		return lodDistanceChunks > 0 || detailDistance > 0 || lodTexture >= 0 || shading >= 0

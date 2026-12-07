@@ -117,7 +117,10 @@ public final class LodRenderer {
 		double aspect = (double) mc.getWindow().getWidth() / Math.max(1, mc.getWindow().getHeight());
 		halfView = Math.atan(Math.tan(Math.toRadians(camera.getFov()) / 2) * aspect) + 0.2;
 		govern(cfg);
-		double detail = cfg.rDetailDistance / zoom * Math.round(quality * 20) / 20.0;
+		// Adaptive quality trims the detail distance, but never below ~6 chunks: the zone around you always keeps the
+		// resolution you picked.
+		double detail = cfg.rDetailDistance / zoom;
+		detail = Math.max(detail * Math.round(quality * 20) / 20.0, Math.min(detail, 96.0));
 		clipRadius = Math.max(0, (mc.options.getEffectiveRenderDistance() - 1) * 16);
 		growth = cfg.rDropoff.growth;
 		minLevel = cfg.rMinLevel;

@@ -172,7 +172,7 @@ public final class FarView {
 			// Terrain generated with a coarser sampling than the setting now asks for is rebuilt (real chunks you
 			// have visited are scanned again as they load).
 			Path gf = storage.root().resolve("gen.txt");
-			int wantGen = config.rGenDetail.ordinal();
+			int wantGen = config.rGenDetail.ordinal() + (config.rMinLevel == 0 ? 10 : config.rMinLevel == 1 ? 5 : 0);
 			int haveGen = java.nio.file.Files.exists(gf) ? Integer.parseInt(java.nio.file.Files.readString(gf).trim()) : -1;
 			if (haveGen >= 0 && haveGen < wantGen) {
 				LOG.info("FarView: generation detail increased; rebuilding generated LODs");
