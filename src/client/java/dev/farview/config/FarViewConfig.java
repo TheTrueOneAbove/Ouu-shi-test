@@ -326,9 +326,9 @@ public final class FarViewConfig {
 		rInitialGpuBytes = Math.min(rMaxGpuBytes, (long) initMb * 1024L * 1024L);
 		rThrottleMs = throttleFrameMs >= 0 ? throttleFrameMs : throttle;
 		rQuadBudget = switch (dev.kind) {
-			case SNAPDRAGON_8_ELITE -> 900_000L;
-			case MOBILE_HIGH -> 600_000L;
-			case MOBILE -> 350_000L;
+			case SNAPDRAGON_8_ELITE -> 450_000L;
+			case MOBILE_HIGH -> 350_000L;
+			case MOBILE -> 220_000L;
 			default -> 4_000_000L;
 		};
 		rGenDetail = GenDetail.parse(generationDetail, GenDetail.values()[Math.clamp(gen, 0, 4)]);

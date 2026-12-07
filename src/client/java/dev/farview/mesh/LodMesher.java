@@ -117,6 +117,7 @@ public final class LodMesher {
 			}
 		}
 
+		if (!tiled) for (int f = NORTH; f <= EAST; f++) mergeSides(L, f);
 		int total = 0;
 		for (int f = 0; f < GROUPS; f++) total += L.n[f];
 		int[] counts = L.n.clone();
@@ -133,6 +134,53 @@ public final class LodMesher {
 			buf.flip();
 		}
 		return new Mesh(buf, counts, total, dataVersion, originId, d.minY, d.maxY);
+	}
+
+	/**
+	 * Joins neighbouring wall pieces of the same height and look into one wide quad (up to 63 columns). Cliffs and
+	 * hillsides are mostly long runs, so this removes a large share of all quads, which is what costs frame time
+	 * on phones.
+	 */
+	private static void mergeSides(Lists L, int f) {
+		int n = L.n[f];
+		if (n < 2) return;
+		long[] a = L.a[f], b = L.b[f];
+		boolean alongX = f <= SOUTH;
+		long[] keys = new long[n];
+		for (int i = 0; i < n; i++) {
+			long first = a[i];
+			long x = first & 0xFFFF, y = (first >>> 16) & 0xFFFF, z = (first >>> 32) & 0xFFFF;
+			long along = alongX ? x : z, plane = alongX ? z : x;
+			keys[i] = ((plane & 63) << 48) | (y << 32) | ((along & 31) << 27) | i;
+		}
+		java.util.Arrays.sort(keys);
+		long[] oa = new long[n], ob = new long[n];
+		int m = 0;
+		long lineMask = ~((1L << 27) - 1) & ~(31L << 27);
+		long prevLine = -1;
+		int runAlong = 0, runW = 0, runHead = -1;
+		for (int k = 0; k < n; k++) {
+			long key = keys[k];
+			int i = (int) (key & ((1 << 27) - 1));
+			long line = key & lineMask;
+			int along = (int) ((key >>> 27) & 31);
+			long fa = a[i], fb = b[i];
+			if (runHead >= 0 && line == prevLine && along == runAlong + runW && runW < 63
+				&& ((fb ^ ob[runHead]) & ~0x3FL) == 0 && ((fa ^ oa[runHead]) >>> 48) == 0) {
+				runW++;
+				ob[runHead] = (ob[runHead] & ~0x3FL) | runW;
+				continue;
+			}
+			oa[m] = fa;
+			ob[m] = fb;
+			runHead = m++;
+			runAlong = along;
+			runW = (int) (fb & 0x3F);
+			prevLine = line;
+		}
+		L.a[f] = oa;
+		L.b[f] = ob;
+		L.n[f] = m;
 	}
 
 	/** True when the column's top segment is water resting directly on a non-water segment. */
