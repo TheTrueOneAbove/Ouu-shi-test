@@ -10,6 +10,7 @@ import com.mojang.blaze3d.systems.DeviceFeatures;
 import com.mojang.blaze3d.systems.DeviceInfo;
 import com.mojang.blaze3d.systems.GpuDevice;
 import com.mojang.blaze3d.pipeline.BindGroupLayout;
+import com.mojang.blaze3d.pipeline.BlendFunction;
 import com.mojang.blaze3d.pipeline.ColorTargetState;
 import com.mojang.blaze3d.pipeline.DepthStencilState;
 import com.mojang.blaze3d.PrimitiveTopology;
@@ -41,22 +42,36 @@ public final class GpuBackend implements RenderBackend {
 		.withUniform("FarViewFrame", UniformType.UNIFORM_BUFFER)
 		.build();
 
-	public static final RenderPipeline LOD = pipeline("pipeline/lod", false);
-	public static final RenderPipeline LOD_CLIP = pipeline("pipeline/lod_clip", true);
+	public static final RenderPipeline LOD = pipeline("pipeline/lod", false, false);
+	public static final RenderPipeline LOD_CLIP = pipeline("pipeline/lod_clip", true, false);
+	public static final RenderPipeline WATER = pipeline("pipeline/lod_water", false, true);
+	public static final RenderPipeline WATER_CLIP = pipeline("pipeline/lod_water_clip", true, true);
 
-	private static RenderPipeline pipeline(String path, boolean clip) {
+	private static RenderPipeline pipeline(String path, boolean clip, boolean water) {
 		RenderPipeline.Builder b = RenderPipeline.builder()
 			.withLocation(Identifier.fromNamespaceAndPath(FarView.MOD_ID, path))
 			.withVertexShader(Identifier.fromNamespaceAndPath(FarView.MOD_ID, "core/lod"))
 			.withFragmentShader(Identifier.fromNamespaceAndPath(FarView.MOD_ID, "core/lod"))
 			.withBindGroupLayout(LAYOUT)
 			.withVertexBinding(0, QUAD_FORMAT)
-			.withPrimitiveTopology(PrimitiveTopology.TRIANGLE_STRIP)
-			.withDepthStencilState(DepthStencilState.DEFAULT)
-			.withColorTargetState(ColorTargetState.DEFAULT)
-			.withCull(true);
+			.withPrimitiveTopology(PrimitiveTopology.TRIANGLE_STRIP);
+		if (water) {
+			// See-through: blended, depth-tested but not written, visible from both sides.
+			b.withDepthStencilState(new DepthStencilState(DepthStencilState.DEFAULT.depthTest(), false))
+				.withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
+				.withCull(false)
+				.withShaderDefine("LOD_WATER");
+		} else {
+			b.withDepthStencilState(DepthStencilState.DEFAULT)
+				.withColorTargetState(ColorTargetState.DEFAULT)
+				.withCull(true);
+		}
 		if (clip) b.withShaderDefine("LOD_CLIP");
 		return b.build();
+	}
+
+	static RenderPipeline pipelineFor(Batch batch) {
+		return batch.water ? (batch.clip ? WATER_CLIP : WATER) : (batch.clip ? LOD_CLIP : LOD);
 	}
 
 	private final GpuDevice device;
@@ -127,8 +142,8 @@ public final class GpuBackend implements RenderBackend {
 		}
 		for (int i = 0; i < batches; i++) {
 			ByteBuffer slot = uniformData.duplicate();
-			slot.position(i * UNIFORM_SLOT).limit(i * UNIFORM_SLOT + 96);
-			enc.writeToBuffer(uniforms.slice((long) i * stride, 96), slot);
+			slot.position(i * UNIFORM_SLOT).limit(i * UNIFORM_SLOT + UNIFORM_BYTES);
+			enc.writeToBuffer(uniforms.slice((long) i * stride, UNIFORM_BYTES), slot);
 		}
 		if (indirect && FarView.config().allowIndirectDraw && count > 0) {
 			long needC = (long) count * COMMAND_BYTES;
@@ -165,8 +180,8 @@ public final class GpuBackend implements RenderBackend {
 		GpuBufferSlice whole = arena.slice(0, arena.size());
 		for (int b = 0; b < batchCount; b++) {
 			Batch batch = batches[b];
-			pass.setPipeline(batch.clip ? LOD_CLIP : LOD);
-			pass.setUniform("FarViewFrame", uniforms.slice((long) batch.uniformSlot * stride, 96));
+			pass.setPipeline(pipelineFor(batch));
+			pass.setUniform("FarViewFrame", uniforms.slice((long) batch.uniformSlot * stride, UNIFORM_BYTES));
 			if (useIndirect) {
 				pass.setVertexBuffer(0, whole);
 				int done = 0;

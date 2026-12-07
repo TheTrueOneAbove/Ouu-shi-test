@@ -10,6 +10,7 @@ import com.mojang.renderpearl.api.device.DeviceFeatures;
 import com.mojang.renderpearl.api.device.DeviceInfo;
 import com.mojang.renderpearl.api.device.GpuDevice;
 import com.mojang.renderpearl.api.pipeline.BindGroupLayout;
+import com.mojang.renderpearl.api.pipeline.BlendFunction;
 import com.mojang.renderpearl.api.pipeline.ColorTargetState;
 import com.mojang.renderpearl.api.pipeline.DepthStencilState;
 import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
@@ -17,9 +18,21 @@ import com.mojang.renderpearl.api.pipeline.RenderPipeline;
 import com.mojang.renderpearl.api.pipeline.UniformType;
 import com.mojang.renderpearl.api.vertex.VertexFormat;
 import dev.farview.FarView;
+import com.mojang.renderpearl.api.pipeline.IndexType;
+import com.mojang.renderpearl.api.textures.FilterMode;
+import dev.farview.render.Arena;
+import dev.farview.render.QuadExpander;
 import dev.farview.render.RenderBackend;
 import java.nio.ByteBuffer;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.renderer.BindGroupLayouts;
+import net.minecraft.client.renderer.texture.AbstractTexture;
+import net.minecraft.client.renderer.texture.TextureAtlas;
+import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.resources.Identifier;
+import org.joml.Matrix4f;
+import org.joml.Vector3f;
+import org.joml.Vector4f;
 import org.jspecify.annotations.Nullable;
 
 /** Renderer backend for 26.3 (com.mojang.renderpearl API; runs on OpenGL or Vulkan). */
@@ -37,22 +50,171 @@ public final class GpuBackend implements RenderBackend {
 		.withUniform("FarViewFrame", UniformType.UNIFORM_BUFFER)
 		.build();
 
-	public static final RenderPipeline LOD = pipeline("pipeline/lod", false);
-	public static final RenderPipeline LOD_CLIP = pipeline("pipeline/lod_clip", true);
+	public static final RenderPipeline LOD = pipeline("pipeline/lod", false, false);
+	public static final RenderPipeline LOD_CLIP = pipeline("pipeline/lod_clip", true, false);
+	public static final RenderPipeline WATER = pipeline("pipeline/lod_water", false, true);
+	public static final RenderPipeline WATER_CLIP = pipeline("pipeline/lod_water_clip", true, true);
 
-	private static RenderPipeline pipeline(String path, boolean clip) {
+	private static RenderPipeline pipeline(String path, boolean clip, boolean water) {
 		RenderPipeline.Builder b = RenderPipeline.builder()
 			.withLocation(Identifier.fromNamespaceAndPath(FarView.MOD_ID, path))
 			.withVertexShader(Identifier.fromNamespaceAndPath(FarView.MOD_ID, "core/lod"))
 			.withFragmentShader(Identifier.fromNamespaceAndPath(FarView.MOD_ID, "core/lod"))
 			.withBindGroupLayout(LAYOUT)
 			.withVertexBinding(0, QUAD_FORMAT)
-			.withPrimitiveTopology(PrimitiveTopology.TRIANGLE_STRIP)
-			.withDepthStencilState(DepthStencilState.DEFAULT)
-			.withColorTargetState(ColorTargetState.DEFAULT)
-			.withCull(true);
+			.withPrimitiveTopology(PrimitiveTopology.TRIANGLE_STRIP);
+		if (water) {
+			// See-through: blended, depth-tested but not written, visible from both sides.
+			b.withDepthStencilState(new DepthStencilState(DepthStencilState.DEFAULT.depthTest(), false))
+				.withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
+				.withCull(false)
+				.withShaderDefine("LOD_WATER");
+		} else {
+			b.withDepthStencilState(DepthStencilState.DEFAULT)
+				.withColorTargetState(ColorTargetState.DEFAULT)
+				.withCull(true);
+		}
 		if (clip) b.withShaderDefine("LOD_CLIP");
 		return b.build();
+	}
+
+	// ---- Shader-pack (Iris) mode ----
+
+	/** Vertex layout of Iris' terrain programs (attribute names are what Iris binds by). 52 bytes. */
+	private static final VertexFormat IRIS_FORMAT = irisFormat();
+	public static final RenderPipeline IRIS_SOLID = irisPipeline("pipeline/lod_shaderpack", false);
+	public static final RenderPipeline IRIS_WATER = irisPipeline("pipeline/lod_shaderpack_water", true);
+	private static final Identifier WHITE = Identifier.fromNamespaceAndPath(FarView.MOD_ID, "block/lod_white");
+
+	private static VertexFormat irisFormat() {
+		VertexFormat f = IrisCompat.present() ? IrisCompat.irisTerrainFormat() : null;
+		if (f != null && f.getVertexSize() == QuadExpander.VERTEX_BYTES) return f;
+		return VertexFormat.builder(0)
+			.addAttribute("Position", GpuFormat.RGB32_FLOAT)
+			.addAttribute("Color", GpuFormat.RGBA8_UNORM)
+			.addAttribute("UV0", GpuFormat.RG32_FLOAT)
+			.addAttribute("UV2", GpuFormat.RG16_SINT)
+			.addAttribute("Normal", GpuFormat.RGBA8_SNORM)
+			.addAttribute("mc_Entity", GpuFormat.RG16_SINT)
+			.addAttribute("mc_midTexCoord", GpuFormat.RG32_FLOAT)
+			.addAttribute("at_tangent", GpuFormat.RGBA8_SNORM)
+			.addAttribute("at_midBlock", GpuFormat.RGBA8_SNORM)
+			.build();
+	}
+
+	/**
+	 * Shaped like vanilla's block pipeline (same uniforms and samplers), so it is valid on its own and Iris
+	 * can swap in the pack's program. A small depth bias pushes LODs behind real terrain where they overlap,
+	 * since a pack's shaders cannot do FarView's own clipping.
+	 */
+	private static RenderPipeline irisPipeline(String path, boolean water) {
+		RenderPipeline.Builder b = RenderPipeline.builder()
+			.withLocation(Identifier.fromNamespaceAndPath(FarView.MOD_ID, path))
+			.withVertexShader(Identifier.withDefaultNamespace("core/block"))
+			.withFragmentShader(Identifier.withDefaultNamespace("core/block"))
+			.withBindGroupLayout(BindGroupLayouts.GLOBALS)
+			.withBindGroupLayout(BindGroupLayouts.FOG)
+			.withBindGroupLayout(BindGroupLayouts.SAMPLER0)
+			.withBindGroupLayout(BindGroupLayouts.SAMPLER2)
+			.withBindGroupLayout(BindGroupLayouts.PROJECTION)
+			.withBindGroupLayout(BindGroupLayouts.DYNAMIC_TRANSFORMS)
+			.withVertexBinding(0, IRIS_FORMAT)
+			.withPrimitiveTopology(PrimitiveTopology.QUADS);
+		if (water) {
+			b.withDepthStencilState(new DepthStencilState(DepthStencilState.DEFAULT.depthTest(), false, -1.0f, -8.0f))
+				.withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
+				.withCull(false);
+		} else {
+			b.withDepthStencilState(new DepthStencilState(DepthStencilState.DEFAULT.depthTest(), true, -1.0f, -8.0f))
+				.withColorTargetState(ColorTargetState.DEFAULT)
+				.withCull(true);
+		}
+		return b.build();
+	}
+
+	private final QuadExpander expander = new QuadExpander();
+	private boolean irisMode;
+	private boolean irisUsable = true;
+	private GpuBufferSlice[] transforms = new GpuBufferSlice[8];
+	private @Nullable GpuBuffer quadIndices;
+	private @Nullable IndexType quadIndexType;
+
+	@Override
+	public boolean beginFrame() {
+		boolean want = irisUsable && IrisCompat.shaderPackInUse();
+		if (want && !IrisCompat.assign(IRIS_SOLID, IRIS_WATER)) {
+			irisUsable = false;
+			want = false;
+		}
+		if (want) {
+			try {
+				AbstractTexture t = Minecraft.getInstance().getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS);
+				if (t instanceof TextureAtlas atlas) {
+					TextureAtlasSprite sp = atlas.getSprite(WHITE);
+					expander.u = (sp.getU0() + sp.getU1()) * 0.5f;
+					expander.v = (sp.getV0() + sp.getV1()) * 0.5f;
+				}
+			} catch (Throwable ignored) {
+				// Keep the previous UV.
+			}
+			var cfg = FarView.config();
+			expander.waterAlpha = cfg.rTransparentWater ? Math.round(cfg.rWaterOpacity * 255) : 255;
+		}
+		boolean changed = want != irisMode;
+		irisMode = want;
+		return changed;
+	}
+
+	@Override public int quadBytes() { return irisMode ? QuadExpander.QUAD_BYTES : 16; }
+	@Override public boolean perNodeDraws() { return irisMode; }
+
+	@Override
+	public ByteBuffer expand(ByteBuffer quads, int count) {
+		return irisMode ? expander.expand(quads, count) : quads;
+	}
+
+	@Override
+	public void prepareBatches(Batch[] batches, int batchCount, Matrix4f view, int maxQuads) {
+		if (!irisMode) return;
+		if (transforms.length < batchCount) transforms = new GpuBufferSlice[batchCount];
+		for (int i = 0; i < batchCount; i++) {
+			Batch b = batches[i];
+			transforms[i] = RenderSystem.getDynamicUniforms().writeTransform(new Matrix4f(view), new Vector4f(1, 1, 1, 1),
+				new Vector3f(b.ox, b.oy, b.oz), new Matrix4f());
+		}
+		// Index buffer for "quads" topology, sized here because it may need a write (not allowed in the pass).
+		RenderSystem.AutoStorageIndexBuffer auto = RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS);
+		quadIndices = auto.getBuffer(Math.max(6, maxQuads * 6));
+		quadIndexType = auto.type();
+	}
+
+	private void drawShaderPack(RenderPass pass, Batch[] batches, int batchCount, int[] cmds) {
+		if (quadIndices == null || quadIndexType == null) return;
+		Minecraft mc = Minecraft.getInstance();
+		pass.pushDebugGroup(() -> "FarView LODs (shader pack)");
+		RenderSystem.bindDefaultUniforms(pass);
+		pass.setUniform("Sampler0", mc.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).getTextureView(),
+			RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
+		pass.setUniform("Sampler2", mc.gameRenderer.lightmap(), RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
+		for (int b = 0; b < batchCount; b++) {
+			Batch batch = batches[b];
+			if (transforms[b] == null) continue;
+			pass.setPipeline(RenderSystem.getCompiledPipeline(batch.water ? IRIS_WATER : IRIS_SOLID));
+			pass.setUniform("DynamicTransforms", transforms[b]);
+			pass.setIndexBuffer(quadIndices, quadIndexType);
+			for (int c = batch.firstCommand, e = c + batch.commandCount; c < e; c++) {
+				long node = (long) cmds[c * 4] * Arena.ALIGN;
+				int n = cmds[c * 4 + 1];
+				long first = node + (long) cmds[c * 4 + 3] * QuadExpander.QUAD_BYTES;
+				pass.setVertexBuffer(0, arena.slice(first, (long) n * QuadExpander.QUAD_BYTES));
+				pass.drawIndexed(n * 6, 1, 0, 0, 0);
+			}
+		}
+		pass.popDebugGroup();
+	}
+
+	static RenderPipeline pipelineFor(Batch batch) {
+		return batch.water ? (batch.clip ? WATER_CLIP : WATER) : (batch.clip ? LOD_CLIP : LOD);
 	}
 
 	private final GpuDevice device;
@@ -123,10 +285,10 @@ public final class GpuBackend implements RenderBackend {
 		}
 		for (int i = 0; i < batches; i++) {
 			ByteBuffer slot = uniformData.duplicate();
-			slot.position(i * UNIFORM_SLOT).limit(i * UNIFORM_SLOT + 96);
-			enc.writeToBuffer(uniforms.slice((long) i * stride, 96), slot);
+			slot.position(i * UNIFORM_SLOT).limit(i * UNIFORM_SLOT + UNIFORM_BYTES);
+			enc.writeToBuffer(uniforms.slice((long) i * stride, UNIFORM_BYTES), slot);
 		}
-		if (indirect && FarView.config().allowIndirectDraw && count > 0) {
+		if (indirect && !irisMode && FarView.config().allowIndirectDraw && count > 0) {
 			long needC = (long) count * COMMAND_BYTES;
 			if (commands == null || commandsSize < needC) {
 				if (commands != null) commands.close();
@@ -141,6 +303,10 @@ public final class GpuBackend implements RenderBackend {
 	@Override
 	public void draw(Object passObj, Batch[] batches, int batchCount, int[] cmds) {
 		if (arena == null || uniforms == null || !(passObj instanceof RenderPass pass)) return;
+		if (irisMode) {
+			drawShaderPack(pass, batches, batchCount, cmds);
+			return;
+		}
 		boolean useIndirect = indirect && FarView.config().allowIndirectDraw && commands != null;
 		boolean baseInstance = features.nonZeroFirstInstance();
 		int stride = slotStride();
@@ -152,8 +318,8 @@ public final class GpuBackend implements RenderBackend {
 		GpuBufferSlice whole = arena.slice(0, arena.size());
 		for (int b = 0; b < batchCount; b++) {
 			Batch batch = batches[b];
-			pass.setPipeline(RenderSystem.getCompiledPipeline(batch.clip ? LOD_CLIP : LOD));
-			pass.setUniform("FarViewFrame", uniforms.slice((long) batch.uniformSlot * stride, 96));
+			pass.setPipeline(RenderSystem.getCompiledPipeline(pipelineFor(batch)));
+			pass.setUniform("FarViewFrame", uniforms.slice((long) batch.uniformSlot * stride, UNIFORM_BYTES));
 			if (useIndirect) {
 				pass.setVertexBuffer(0, whole);
 				int done = 0;
@@ -185,5 +351,6 @@ public final class GpuBackend implements RenderBackend {
 		if (uniforms != null) uniforms.close();
 		if (commands != null) commands.close();
 		arena = uniforms = commands = null;
+		expander.close();
 	}
 }

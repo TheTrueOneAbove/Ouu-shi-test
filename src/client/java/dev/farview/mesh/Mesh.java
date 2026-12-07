@@ -9,7 +9,7 @@ public final class Mesh {
 
 	/** Native memory (MemoryUtil); null when the node has no visible faces. */
 	public ByteBuffer data;
-	public final int[] faceCount = new int[6];
+	public final int[] faceCount = new int[LodMesher.GROUPS];
 	public final int quads;
 	public final int dataVersion;
 	public final int originId;
@@ -17,7 +17,7 @@ public final class Mesh {
 
 	public Mesh(ByteBuffer data, int[] faceCount, int quads, int dataVersion, int originId, int minY, int maxY) {
 		this.data = data;
-		System.arraycopy(faceCount, 0, this.faceCount, 0, 6);
+		System.arraycopy(faceCount, 0, this.faceCount, 0, LodMesher.GROUPS);
 		this.quads = quads;
 		this.dataVersion = dataVersion;
 		this.originId = originId;

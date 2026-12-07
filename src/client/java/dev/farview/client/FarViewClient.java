@@ -73,10 +73,26 @@ public final class FarViewClient implements ClientModInitializer {
 					FarView.reloadConfig();
 					return say(c, "LOD distance set to " + cfg.lodDistanceChunks + " chunks");
 				})))
+				.then(presetCommand())
 				.then(literal("purge").executes(c -> {
 					FarView.purge();
 					return say(c, "Stored LODs for this dimension deleted; regenerating");
 				}))));
+	}
+
+	/** /farview preset low|medium|high|extreme|auto */
+	private static com.mojang.brigadier.builder.LiteralArgumentBuilder<FabricClientCommandSource> presetCommand() {
+		var node = literal("preset");
+		for (FarViewConfig.Quality q : FarViewConfig.Quality.values()) {
+			node.then(literal(q.name().toLowerCase(java.util.Locale.ROOT)).executes(c -> {
+				FarViewConfig cfg = FarView.config();
+				cfg.applyPreset(q);
+				cfg.save();
+				FarView.reloadConfig();
+				return say(c, "Quality preset: " + q.label);
+			}));
+		}
+		return node;
 	}
 
 	private static int say(CommandContext<FabricClientCommandSource> c, String msg) {
@@ -89,7 +105,9 @@ public final class FarViewClient implements ClientModInitializer {
 		LodWorld w = FarView.world();
 		LodRenderer r = FarView.renderer();
 		Workers wk = FarView.workers();
-		say(c, "device " + DeviceProfile.get() + ", enabled " + cfg.enabled + ", radius " + (cfg.rLodDistanceBlocks / 16) + " chunks");
+		say(c, "device " + DeviceProfile.get() + ", enabled " + cfg.enabled + ", preset " + cfg.rQuality.label
+			+ (cfg.customized() ? " (custom)" : "") + ", radius " + (cfg.rLodDistanceBlocks / 16) + " chunks"
+			+ (r != null && r.backend().perNodeDraws() ? ", shader-pack mode" : ""));
 		if (r != null) {
 			say(c, String.format("gpu %s (%s), arena %.1f/%.1f MB, drawn %d nodes, culled %d, %d draws, %.2fM quads, upload %d KB/frame",
 				r.backend().deviceName(), r.backend().backendName(),

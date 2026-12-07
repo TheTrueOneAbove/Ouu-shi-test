@@ -15,7 +15,8 @@ whichever backend you pick in the video settings, the mod's LODs use it too.
    - `farview-<version>+mc26.2.jar` for 26.2
 3. Java 25 is required (the same as the game itself).
 
-Do not run FarView alongside Distant Horizons or Voxy; they draw the same thing.
+Do not run FarView alongside Distant Horizons or Voxy; they draw the same thing. For shader packs, add
+Iris (26.3); see below.
 
 ### Compatibility
 
@@ -25,6 +26,51 @@ Sodium reads the fog, so real chunks and LODs blend the same way. The hooks were
 Sodium 0.9.4's source. The other mods in a typical mobile pack (Lithium, ImmediatelyFast, ModernFix,
 FerriteCore, EntityCulling, MoreCulling, BadOptimizations, ScalableLux, Mod Menu) don't touch the
 code FarView hooks.
+
+### Shader packs (Iris)
+
+On **26.3**, FarView works with **Iris 1.12.1** (tested against its API and source, not yet in-game). While a
+shader pack is on, FarView hands its LODs to the pack's own terrain and water programs through Iris's
+public API (`assignPipeline`), so LODs get the pack's lighting and colours. This is the same
+mechanism Iris offers every mod.
+
+- LOD geometry is converted to the standard terrain vertex layout while a pack is active, about 13× larger
+  per quad. FarView rebuilds the LODs automatically when you turn a pack on or off, and lets them use up to
+  3× the normal GPU memory cap.
+- How good it looks depends on the pack. Packs built for Distant Horizons or Voxy use those mods' own
+  dedicated programs (`dh_terrain`, Voxy's patches), which FarView cannot provide. Many packs also fade
+  everything out at the vanilla render distance (`far`), which can hide distant LODs.
+- LODs don't cast shadows in shader packs yet.
+- Iris only supports the OpenGL backend, so this mode is OpenGL only.
+- On 26.2, LODs are drawn as normal and are not shader-pack aware.
+
+## Quality presets
+
+Like Distant Horizons, a single **Quality** setting picks everything at once:
+
+| Preset | LOD distance | Full-detail radius | Vertical detail | Block texture | Shading |
+| --- | --- | --- | --- | --- | --- |
+| Low | 64 chunks | 96 blocks | 4 | off | off |
+| Medium | 128 chunks | 160 blocks | 8 | 60% | 60% |
+| High | 256 chunks | 256 blocks | 12 | 100% | 100% |
+| Extreme | 512 chunks | 384 blocks | 20 | 100% | 100% |
+| Auto (default) | tuned for your device (see the profiles below) | | | | |
+
+Changing one of those settings afterwards marks the preset **(custom)**. Clicking the preset button again
+resets it. You can also use `/farview preset <low|medium|high|extreme|auto>`.
+
+## Looks
+
+- **Shading:** every side of the terrain gets its own brightness like vanilla blocks, plus sky light,
+  block light and day/night. There is also a soft shadow where walls meet the ground.
+- **Block texture:** the same idea as Distant Horizons' noise texture. Each block gets its own slightly
+  different tone, plus a finer 4×4 "pixel" layer up close. It is computed in the shader from the block
+  position, so it needs no texture memory. It fades out once a block is smaller than a pixel, so distant
+  terrain never shimmers.
+- **Transparent water:** LOD water is drawn see-through, after the solid LODs, so sea floors, shores and
+  underwater cliffs show through, like Voxy and Distant Horizons. The opacity can be adjusted. The sea
+  floor is meshed with the same greedy merging as land, and water faces are only made where water meets
+  air, so oceans stay cheap.
 
 ## Settings menu
 
@@ -36,7 +82,8 @@ Open it any of these ways:
 
 Settings are split into tabs, like Distant Horizons' menu:
 
-- **Graphics:** on/off, LOD distance, full-detail radius, vertical detail, fog, cave culling
+- **Graphics:** quality preset, on/off, LOD distance, full-detail radius, vertical detail, block texture,
+  shading, transparent water, water opacity, fog, cave culling
 - **Generation:** unexplored-terrain generator, fake trees, delete stored LODs
 - **Performance:** worker threads, upload per frame, GPU memory cap, pause threshold, GPU multi-draw
 
@@ -77,6 +124,7 @@ applies the changes immediately, and **Cancel** throws them away.
 | `/farview config` | Open the settings menu |
 | `/farview` or `/farview stats` | Device profile, GPU memory, nodes drawn, draw calls, generator speed |
 | `/farview distance <chunks>` | Set the LOD distance (16–1024) |
+| `/farview preset <name>` | Pick a quality preset: low, medium, high, extreme, auto |
 | `/farview toggle` | Turn LODs on or off |
 | `/farview reload` | Reload `config/farview.json` |
 | `/farview purge` | Delete stored LODs for the current dimension and rebuild them |
@@ -88,6 +136,11 @@ applies the changes immediately, and **Cancel** throws them away.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `enabled` | `true` | Master switch |
+| `quality` | `AUTO` | Preset: `AUTO`, `LOW`, `MEDIUM`, `HIGH`, `EXTREME` |
+| `lodTexture` | preset | Block texture strength in percent (0 = flat colours, up to 200) |
+| `shading` | preset | Wall-foot shading strength in percent |
+| `transparentWater` | `true` | See-through LOD water |
+| `waterOpacity` | auto (70) | Water opacity in percent |
 | `lodDistanceChunks` | auto | How far LODs reach |
 | `detailDistance` | auto | Blocks out to which full 1-block detail is kept; each level beyond doubles it |
 | `generator` | `true` | Generate LODs for unexplored terrain (singleplayer) |
@@ -116,8 +169,11 @@ applies the changes immediately, and **Cancel** throws them away.
   checks the GPU name (Adreno 830, including Turnip, Zink and ANGLE driver names).
 - The S25 profile leaves the two prime Oryon cores to the game's render and server threads. It uses 3
   low-priority workers so the phone keeps sustained clocks instead of throttling from heat.
-- Geometry is compact (16 bytes per quad, no index buffer), and fragment work is tiny (flat colour,
-  per-pixel fog). Draws go nearest-first, which suits Adreno's tile-based renderer and LRZ.
+- Geometry is compact (16 bytes per quad, no index buffer), and fragment work is small (colour, a
+  two-hash block texture, a shading term, per-pixel fog). Draws go nearest-first, which suits Adreno's
+  tile-based renderer and LRZ. Only water is blended.
+- The Auto preset on the S25 uses 80% block texture and shading. Pick **Low** if you want the very
+  cheapest fragment work.
 - Under GL translation layers such as MobileGlues, GPU multi-draw is not available. FarView then draws
   each node in one call and merges nodes that sit next to each other in GPU memory, to keep the number
   of draw calls low.
