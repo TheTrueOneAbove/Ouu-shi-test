@@ -17,20 +17,44 @@ import net.fabricmc.fabric.api.client.command.v2.FabricClientCommandSource;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLifecycleEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.screen.v1.ScreenEvents;
+import net.fabricmc.fabric.api.client.screen.v1.Screens;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.screens.options.OptionsScreen;
 import net.minecraft.network.chat.Component;
 
 public final class FarViewClient implements ClientModInitializer {
+	private static volatile boolean openSettings;
+
 	@Override
 	public void onInitializeClient() {
 		FarView.init();
 		ClientChunkEvents.CHUNK_LOAD.register(FarView::onChunkLoad);
 		ClientChunkEvents.CHUNK_UNLOAD.register(FarView::onChunkUnload);
-		ClientTickEvents.END_CLIENT_TICK.register(mc -> FarView.tick());
+		ClientTickEvents.END_CLIENT_TICK.register(mc -> {
+			FarView.tick();
+			if (openSettings) {
+				// Opened a tick later so the chat screen that ran the command has closed first.
+				openSettings = false;
+				mc.gui.setScreen(new FarViewScreen(mc.gui.screen()));
+			}
+		});
+		// "FarView" button on the Options screen (works on phones without Mod Menu).
+		ScreenEvents.AFTER_INIT.register((mc, screen, w, h) -> {
+			if (screen instanceof OptionsScreen) {
+				Screens.getWidgets(screen).add(Button.builder(Component.literal("FarView..."),
+					b -> mc.gui.setScreen(new FarViewScreen(screen))).bounds(6, 6, 70, 20).build());
+			}
+		});
 		ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> FarView.shutdown());
 		ClientCommandRegistrationCallback.EVENT.register((dispatcher, ctx) -> dispatcher.register(
 			literal("farview")
 				.executes(FarViewClient::stats)
 				.then(literal("stats").executes(FarViewClient::stats))
+				.then(literal("config").executes(c -> {
+					openSettings = true;
+					return 1;
+				}))
 				.then(literal("reload").executes(c -> {
 					FarView.reloadConfig();
 					return say(c, "Config reloaded from " + FarViewConfig.path());

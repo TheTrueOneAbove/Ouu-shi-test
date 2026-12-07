@@ -46,6 +46,7 @@ public final class FarView {
 	public static LodRenderer renderer() { return renderer; }
 	public static Workers workers() { return workers; }
 	public static float frameTimeMs() { return frameTimeMs; }
+	public static boolean rendererFailed() { return rendererFailed; }
 
 	public static boolean active() {
 		return config != null && config.enabled && world != null;
@@ -165,6 +166,8 @@ public final class FarView {
 		FarViewConfig fresh = FarViewConfig.load();
 		fresh.resolve(DeviceProfile.get());
 		config = fresh;
+		// Give the renderer another chance after a settings change.
+		rendererFailed = false;
 		Minecraft mc = Minecraft.getInstance();
 		closeWorld();
 		if (workers != null) {
