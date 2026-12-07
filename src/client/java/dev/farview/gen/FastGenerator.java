@@ -72,7 +72,7 @@ public final class FastGenerator {
 		int s = 1 << lvl;
 		int span = NodeKey.span(lvl);
 		int baseX = nx * span, baseZ = nz * span;
-		int k = ceiling ? Math.max(stepCols, 4) : (lvl <= 1 ? Math.min(stepCols, 2) : stepCols);
+		int k = ceiling ? Math.max(stepCols, 4) : stepCols;
 		int g = 32 / k + 1;
 		Compat.BiomeSampler biomes = Compat.biomeSampler(level, random);
 

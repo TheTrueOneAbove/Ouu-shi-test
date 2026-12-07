@@ -20,22 +20,28 @@ import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
 
 /**
- * FarView settings, organised in tabs like Distant Horizons' menu. Edits a copy of the config; Done saves
- * it and applies it immediately, Cancel discards it.
+ * FarView settings, laid out like Distant Horizons' menu: tabs on top, then a scrolling list with the option name
+ * on the left and its control on the right, and the description of the hovered option at the bottom. Edits a
+ * copy of the config; Done saves it and applies it immediately, Cancel discards it.
  */
 public final class FarViewScreen extends Screen {
 	private enum Tab {
-		GRAPHICS("Graphics"), GENERATION("Generation"), PERFORMANCE("Performance");
+		QUALITY("Quality"), APPEARANCE("Appearance"), GENERATION("Generation"), PERFORMANCE("Performance");
 
 		final String label;
 
 		Tab(String label) { this.label = label; }
 	}
 
+	private record Row(String label, AbstractWidget widget, String tip) {}
+
 	private final @Nullable Screen parent;
 	private final FarViewConfig cfg;
-	private Tab tab = Tab.GRAPHICS;
+	private Tab tab = Tab.QUALITY;
 	private boolean purgeArmed;
+	private final List<Row> rows = new ArrayList<>();
+	private double scroll;
+	private int listTop, listBottom, rowH = 24, panelW;
 
 	public FarViewScreen(@Nullable Screen parent) {
 		super(Component.literal("FarView LOD Settings"));
@@ -46,119 +52,119 @@ public final class FarViewScreen extends Screen {
 	@Override
 	protected void init() {
 		cfg.resolve(DeviceProfile.get()); // so "Preset (...)" labels show what the current preset picks
+		rows.clear();
 		int cx = this.width / 2;
 		int top = 30;
 
 		// Tab bar
-		int tabW = Math.min(100, (this.width - 20) / 3);
+		int tabW = Math.min(100, (this.width - 20) / Tab.values().length);
 		Tab[] tabs = Tab.values();
 		for (int i = 0; i < tabs.length; i++) {
 			Tab t = tabs[i];
-			Button b = Button.builder(Component.literal(t == tab ? "[ " + t.label + " ]" : t.label), btn -> {
+			Button b = Button.builder(Component.literal(t.label), btn -> {
 				tab = t;
+				scroll = 0;
 				rebuildWidgets();
-			}).bounds(cx - tabW * 3 / 2 + i * tabW, top, tabW - 2, 20).build();
+			}).bounds(cx - tabW * tabs.length / 2 + i * tabW, top, tabW - 2, 20).build();
 			b.active = t != tab;
 			addRenderableWidget(b);
 		}
 
-		List<AbstractWidget> opts = new ArrayList<>();
 		switch (tab) {
-			case GRAPHICS -> {
+			case QUALITY -> {
 				FarViewConfig.Quality q = FarViewConfig.Quality.parse(cfg.quality);
-				opts.add(Button.builder(Component.literal("Quality: " + q.label + (cfg.customized() ? " (custom)" : "")), b -> {
+				row("Quality Preset", Button.builder(Component.literal(q.label + (cfg.customized() ? " (custom)" : "")), b -> {
 					FarViewConfig.Quality[] all = FarViewConfig.Quality.values();
 					// Clicking a customized preset first resets it; after that it moves on to the next one.
 					cfg.applyPreset(cfg.customized() ? q : all[(q.ordinal() + 1) % all.length]);
 					rebuildWidgets();
-				}).tooltip(Tooltip.create(Component.literal(
-					"Low / Medium / High / Extreme, or Auto (tuned for this device). Sets distance, detail, texture and shading; "
-						+ "changing one of those afterwards makes it Custom."))).build());
-				opts.add(toggle("LODs enabled", cfg.enabled, v -> cfg.enabled = v,
-					"Master switch for all far terrain."));
-				opts.add(slider("LOD distance", 16, 1024, 16, true, "chunks",
-					() -> cfg.lodDistanceChunks, v -> cfg.lodDistanceChunks = v,
-					"How far LOD terrain reaches. Auto picks a value for this device."));
-				opts.add(slider("Full-detail radius", 64, 1024, 32, true, "blocks",
-					() -> cfg.detailDistance, v -> cfg.detailDistance = v,
-					"Distance with 1-block detail. Detail halves each time this distance doubles."));
-				opts.add(choice("Vertical quality", FarViewConfig.VerticalQuality.values(), cfg.rVertical,
-					v -> v.label, cfg.verticalQuality, v -> cfg.verticalQuality = v,
-					"Layers kept per column (overhangs, caves, floating islands). Heightmap = only the surface, "
-						+ "Pixel art = every layer at every distance. Lower is faster."));
-				opts.add(choice("Detail drop-off", FarViewConfig.Dropoff.values(), cfg.rDropoff,
-					v -> v.label, cfg.dropoff, v -> cfg.dropoff = v,
-					"How quickly LOD detail falls off with distance. Higher keeps fine detail further out, but costs more."));
-				opts.add(choice("Horizontal resolution", HRES, hresLabel(1 << cfg.rMinLevel),
-					v -> v, cfg.horizontalResolution > 0 ? hresLabel(cfg.horizontalResolution) : "",
-					v -> cfg.horizontalResolution = v.isEmpty() ? -1 : Integer.parseInt(v.split(" ")[0]),
-					"Finest LOD detail: one LOD column per 1, 2, 4, 8 or 16 blocks. Larger is faster and uses less memory."));
-				opts.add(slider("Block texture", 0, 200, 10, true, "%",
-					() -> cfg.lodTexture, v -> cfg.lodTexture = v,
-					"Per-block colour variation, like a blurred block texture. Costs almost nothing. 0 = flat colours."));
-				opts.add(slider("Shading", 0, 100, 10, true, "%",
-					() -> cfg.shading, v -> cfg.shading = v,
-					"Soft shadow where walls meet the ground, on top of the per-side lighting."));
-				opts.add(toggle("Transparent water", cfg.transparentWater, v -> cfg.transparentWater = v,
-					"See the sea floor through LOD water, like real water."));
-				opts.add(slider("Water opacity", 10, 100, 5, true, "%",
-					() -> cfg.waterOpacity, v -> cfg.waterOpacity = v,
-					"How see-through LOD water is. Auto matches the real water texture (resource packs included)."));
-				opts.add(toggle("Extend fog to LOD edge", cfg.extendFog, v -> cfg.extendFog = v,
-					"Moves the distance fog out to the end of the LODs."));
-				opts.add(toggle("Cave culling", cfg.caveCulling, v -> cfg.caveCulling = v,
-					"Fills underground air pockets so they cost no triangles."));
+				}).build(), "Low / Medium / High / Extreme, or Auto (tuned for this device). Sets everything below; changing "
+					+ "one of those afterwards makes it Custom. Click again to reset.");
+				row("LODs Enabled", toggle(cfg.enabled, v -> cfg.enabled = v), "Master switch for all far terrain.");
+				row("LOD Render Distance", slider(16, 1024, 16, true, " chunks",
+					() -> cfg.lodDistanceChunks, v -> cfg.lodDistanceChunks = v),
+					"How far LOD terrain reaches. Auto picks a value for this device.");
+				row("LOD Quality", choice(FarViewConfig.GenDetail.values(), cfg.rGenDetail, v -> v.label, cfg.generationDetail,
+					v -> cfg.generationDetail = v),
+					"How accurately terrain you have not visited is generated. Fine reads the world generator for every "
+						+ "block near you, so it matches real terrain; Fast is cheaper but blurrier. Raising it rebuilds "
+						+ "generated LODs once.");
+				row("Drop-off Distance", slider(64, 1024, 32, true, " blocks",
+					() -> cfg.detailDistance, v -> cfg.detailDistance = v),
+					"Distance out to which LODs keep full detail (1 block per column). Past it, detail halves step by step "
+						+ "(speed set by Horizontal Quality).");
+				row("Horizontal Quality", choice(FarViewConfig.Dropoff.values(), cfg.rDropoff, v -> v.label, cfg.dropoff,
+					v -> cfg.dropoff = v),
+					"How quickly LOD detail falls off with distance. Higher keeps fine detail further out, at a cost.");
+				row("Max Horizontal Resolution", choice(HRES, hresLabel(1 << cfg.rMinLevel), v -> v,
+					cfg.horizontalResolution > 0 ? hresLabel(cfg.horizontalResolution) : "",
+					v -> cfg.horizontalResolution = v.isEmpty() ? -1 : Integer.parseInt(v.split(" ")[0])),
+					"Finest LOD detail: one column per 1, 2, 4, 8 or 16 blocks. Larger is faster and uses less memory.");
+				row("Vertical Quality", choice(FarViewConfig.VerticalQuality.values(), cfg.rVertical, v -> v.label,
+					cfg.verticalQuality, v -> cfg.verticalQuality = v),
+					"Layers kept per column (overhangs, caves, floating islands). Heightmap = only the surface, Pixel art = "
+						+ "every layer at every distance.");
+				row("Zoom Detail Boost", toggle(cfg.zoomDetail, v -> cfg.zoomDetail = v),
+					"More LOD detail while you zoom in (Zoomify, OptiFine zoom...), like Distant Horizons.");
+			}
+			case APPEARANCE -> {
+				row("Block Texture", slider(0, 100, 10, true, "%", () -> cfg.lodTexture, v -> cfg.lodTexture = v),
+					"How strongly the real block textures show on LODs. 0 = flat colours.");
+				row("Shading", slider(0, 100, 10, true, "%", () -> cfg.shading, v -> cfg.shading = v),
+					"Soft shadow where walls meet the ground, on top of the per-side lighting.");
+				row("Transparent Water", toggle(cfg.transparentWater, v -> cfg.transparentWater = v),
+					"See the sea floor through LOD water, like real water.");
+				row("Water Opacity", slider(10, 100, 5, true, "%", () -> cfg.waterOpacity, v -> cfg.waterOpacity = v),
+					"How see-through LOD water is. Auto matches the real water texture (resource packs included).");
+				row("Extend Fog to LOD Edge", toggle(cfg.extendFog, v -> cfg.extendFog = v),
+					"Moves the distance fog out to the end of the LODs.");
+				row("Cave Culling", toggle(cfg.caveCulling, v -> cfg.caveCulling = v),
+					"Fills underground air pockets so they cost no triangles.");
 			}
 			case GENERATION -> {
-				opts.add(toggle("Generate unexplored terrain", cfg.generator, v -> cfg.generator = v,
-					"Builds LODs for land you have not visited from the world generator (singleplayer)."));
-				opts.add(toggle("Fake trees", cfg.fakeTrees, v -> cfg.fakeTrees = v,
-					"Adds simplified tree canopies to generated forests."));
-				opts.add(Button.builder(Component.literal(purgeArmed ? "Click again to delete stored LODs" : "Delete stored LODs (this dimension)"), b -> {
+				row("Generate Unexplored Terrain", toggle(cfg.generator, v -> cfg.generator = v),
+					"Builds LODs for land you have not visited from the world generator (singleplayer).");
+				row("Fake Trees", toggle(cfg.fakeTrees, v -> cfg.fakeTrees = v),
+					"Adds simplified tree canopies to generated forests.");
+				row("Delete Stored LODs", Button.builder(Component.literal(purgeArmed ? "Click again to confirm" : "Delete (this dimension)"), b -> {
 					if (!purgeArmed) {
 						purgeArmed = true;
-						rebuildWidgets();
 					} else {
 						purgeArmed = false;
 						FarView.purge();
-						rebuildWidgets();
 					}
-				}).tooltip(Tooltip.create(Component.literal("Removes saved LOD data so it is rebuilt from scratch."))).build());
+					rebuildWidgets();
+				}).build(), "Removes saved LOD data so it is rebuilt from scratch.");
 			}
 			case PERFORMANCE -> {
-				opts.add(slider("Worker threads", 1, Math.max(2, Runtime.getRuntime().availableProcessors()), 1, true, "",
-					() -> cfg.workerThreads, v -> cfg.workerThreads = v,
-					"Background threads for generation and meshing."));
-				opts.add(slider("Upload per frame", 128, 16384, 128, true, "KB",
-					() -> cfg.uploadBudgetKb, v -> cfg.uploadBudgetKb = v,
-					"Max new LOD geometry sent to the GPU each frame. Lower = smoother, higher = faster loading."));
-				opts.add(slider("GPU memory cap", 64, 4096, 64, true, "MB",
-					() -> cfg.maxGpuMemoryMb, v -> cfg.maxGpuMemoryMb = v,
-					"Most GPU memory LOD geometry may use."));
-				opts.add(slider("Pause work above", 0, 60, 1, true, "ms",
-					() -> cfg.throttleFrameMs, v -> cfg.throttleFrameMs = v,
-					"Background work pauses while frames take longer than this. 0 = never pause."));
-				opts.add(toggle("GPU multi-draw", cfg.allowIndirectDraw, v -> cfg.allowIndirectDraw = v,
-					"Draws all LODs in a few GPU calls when supported. Turn off if a phone driver shows glitches."));
+				row("Worker Threads", slider(1, Math.max(2, Runtime.getRuntime().availableProcessors()), 1, true, "",
+					() -> cfg.workerThreads, v -> cfg.workerThreads = v),
+					"Background threads for generation and meshing.");
+				row("Upload Per Frame", slider(128, 16384, 128, true, " KB", () -> cfg.uploadBudgetKb, v -> cfg.uploadBudgetKb = v),
+					"Max new LOD geometry sent to the GPU each frame. Lower = smoother, higher = faster loading.");
+				row("GPU Memory Cap", slider(64, 4096, 64, true, " MB", () -> cfg.maxGpuMemoryMb, v -> cfg.maxGpuMemoryMb = v),
+					"Most GPU memory LOD geometry may use.");
+				row("Pause Work Above", slider(0, 60, 1, true, " ms", () -> cfg.throttleFrameMs, v -> cfg.throttleFrameMs = v),
+					"Background work pauses while frames take longer than this. 0 = never pause.");
+				row("GPU Multi-draw", toggle(cfg.allowIndirectDraw, v -> cfg.allowIndirectDraw = v),
+					"Draws all LODs in a few GPU calls when supported. Turn off if a phone driver shows glitches.");
 			}
 		}
 
-		// Two columns of options
-		int colW = Math.min(200, (this.width - 30) / 2);
-		int y0 = top + 28;
-		int rows = (opts.size() + 1) / 2;
-		// Squeeze rows on short screens (phones at a large GUI scale) so nothing hides behind the footer.
-		int rowH = Math.max(18, Math.min(24, (this.height - 30 - y0) / Math.max(1, rows)));
-		int btnH = Math.min(20, rowH - 2);
-		for (int i = 0; i < opts.size(); i++) {
-			AbstractWidget w = opts.get(i);
-			int col = i & 1, row = i >> 1;
-			w.setX(col == 0 ? cx - colW - 4 : cx + 4);
-			w.setY(y0 + row * rowH);
-			w.setWidth(colW);
-			w.setHeight(btnH);
-			addRenderableWidget(w);
+		// List geometry
+		panelW = Math.min(360, this.width - 20);
+		listTop = top + 26;
+		listBottom = this.height - 56;
+		rowH = Math.max(20, Math.min(24, (listBottom - listTop) / 6));
+		int ctrlW = Math.min(170, panelW / 2 - 8);
+		for (Row r : rows) {
+			r.widget.setX(cx + panelW / 2 - ctrlW - 6);
+			r.widget.setWidth(ctrlW);
+			r.widget.setHeight(rowH - 4);
+			addRenderableWidget(r.widget);
 		}
+		clampScroll();
+		layoutRows();
 
 		// Footer
 		int by = this.height - 26;
@@ -174,6 +180,36 @@ public final class FarViewScreen extends Screen {
 			FarView.reloadConfig();
 			close();
 		}).bounds(cx + 54, by, 100, 20).build());
+	}
+
+	private void row(String label, AbstractWidget w, String tip) {
+		rows.add(new Row(label, w, tip));
+	}
+
+	private void clampScroll() {
+		double max = Math.max(0, rows.size() * rowH - (listBottom - listTop));
+		scroll = Math.clamp(scroll, 0, max);
+	}
+
+	private void layoutRows() {
+		for (int i = 0; i < rows.size(); i++) {
+			AbstractWidget w = rows.get(i).widget;
+			int y = listTop + i * rowH - (int) scroll + 2;
+			w.setY(y);
+			// Only rows fully inside the list are shown and clickable (no scissor needed).
+			w.visible = y >= listTop && y + w.getHeight() <= listBottom;
+		}
+	}
+
+	@Override
+	public boolean mouseScrolled(double x, double y, double scrollX, double scrollY) {
+		if (y >= listTop && y <= listBottom) {
+			scroll -= scrollY * rowH;
+			clampScroll();
+			layoutRows();
+			return true;
+		}
+		return super.mouseScrolled(x, y, scrollX, scrollY);
 	}
 
 	private static void copy(FarViewConfig from, FarViewConfig to) {
@@ -193,7 +229,9 @@ public final class FarViewScreen extends Screen {
 		to.maxGpuMemoryMb = from.maxGpuMemoryMb;
 		to.verticalQuality = from.verticalQuality;
 		to.dropoff = from.dropoff;
+		to.generationDetail = from.generationDetail;
 		to.horizontalResolution = from.horizontalResolution;
+		to.zoomDetail = from.zoomDetail;
 		to.extendFog = from.extendFog;
 		to.throttleFrameMs = from.throttleFrameMs;
 		to.allowIndirectDraw = from.allowIndirectDraw;
@@ -210,26 +248,49 @@ public final class FarViewScreen extends Screen {
 
 	@Override
 	public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float a) {
-		super.extractRenderState(graphics, mouseX, mouseY, a);
-		graphics.centeredText(this.font, "FarView LOD Settings", this.width / 2, 8, 0xFFFFFFFF);
-		graphics.centeredText(this.font, statusLine(), this.width / 2, 19, 0xFFA0A0A0);
-	}
-
-	private static String statusLine() {
-		LodRenderer r = FarView.renderer();
-		LodWorld w = FarView.world();
-		StringBuilder sb = new StringBuilder(DeviceProfile.get().toString());
-		if (FarView.rendererFailed()) sb.append(" | renderer error, see log");
-		if (r != null) {
-			sb.append(String.format(" | %d nodes, %.0f MB", r.statDrawn, r.arena().used() / 1048576.0));
+		int cx = this.width / 2;
+		// Dark panel behind the list, with a line under each row, like Distant Horizons.
+		int x0 = cx - panelW / 2, x1 = cx + panelW / 2;
+		graphics.fill(x0, listTop, x1, listBottom, 0xA0000000);
+		for (int i = 0; i < rows.size(); i++) {
+			int y = listTop + i * rowH - (int) scroll;
+			if (y < listTop || y + rowH > listBottom) continue;
+			graphics.fill(x0, y + rowH - 1, x1, y + rowH, 0x30FFFFFF);
 		}
-		if (w != null) sb.append(" | generated ").append(w.generatedNodes.get());
-		return sb.toString();
+		super.extractRenderState(graphics, mouseX, mouseY, a);
+		graphics.centeredText(this.font, "FarView LOD Settings", cx, 8, 0xFFFFFFFF);
+		graphics.centeredText(this.font, statusLine(), cx, 19, 0xFFA0A0A0);
+		String hover = null;
+		for (int i = 0; i < rows.size(); i++) {
+			Row r = rows.get(i);
+			if (!r.widget.visible) continue;
+			int y = listTop + i * rowH - (int) scroll;
+			graphics.text(this.font, r.label, x0 + 8, y + (rowH - 8) / 2, 0xFFFFFFFF);
+			if (mouseY >= y && mouseY < y + rowH && mouseX >= x0 && mouseX <= x1) hover = r.tip;
+		}
+		if (rows.size() * rowH > listBottom - listTop) {
+			int barH = Math.max(12, (int) ((double) (listBottom - listTop) * (listBottom - listTop) / (rows.size() * rowH)));
+			double max = rows.size() * rowH - (listBottom - listTop);
+			int barY = listTop + (int) ((listBottom - listTop - barH) * (scroll / max));
+			graphics.fill(x1 - 3, barY, x1 - 1, barY + barH, 0x90FFFFFF);
+		}
+		if (hover != null) {
+			int ty = listBottom + 4;
+			for (var line : this.font.split(Component.literal(hover), panelW)) {
+				if (ty > this.height - 30) break;
+				graphics.text(this.font, line, x0, ty, 0xFFC0C0C0);
+				ty += 10;
+			}
+		}
 	}
 
 	// ------------------------------------------------------------------------------------------------
 	// Widgets
 	// ------------------------------------------------------------------------------------------------
+
+	private interface BoolSetter {
+		void set(boolean v);
+	}
 
 	private static final String[] HRES = {"1 block", "2 blocks", "4 blocks", "8 blocks", "16 blocks"};
 
@@ -237,48 +298,41 @@ public final class FarViewScreen extends Screen {
 		return blocks + (blocks == 1 ? " block" : " blocks");
 	}
 
+	private static AbstractWidget toggle(boolean value, BoolSetter setter) {
+		return CycleButton.onOffBuilder(value).displayOnlyValue()
+			.create(0, 0, 150, 20, Component.empty(), (btn, v) -> setter.set(v));
+	}
+
 	/**
 	 * Button that cycles "Preset (current)" -> each value -> back. {@code stored} is the saved value ("" =
 	 * follow the preset); enum values are saved by name, strings as-is.
 	 */
-	private <T> AbstractWidget choice(String name, T[] values, T effective, java.util.function.Function<T, String> label,
-									  String stored, java.util.function.Consumer<String> set, String tip) {
+	private <T> AbstractWidget choice(T[] values, T effective, java.util.function.Function<T, String> label,
+									  String stored, java.util.function.Consumer<String> set) {
 		int idx = -1;
-		for (int i = 0; i < values.length; i++) if (key(values[i]).equalsIgnoreCase(stored) || (!stored.isEmpty() && label.apply(values[i]).equalsIgnoreCase(stored))) idx = i;
+		for (int i = 0; i < values.length; i++) {
+			if (key(values[i]).equalsIgnoreCase(stored) || (!stored.isEmpty() && label.apply(values[i]).equalsIgnoreCase(stored))) idx = i;
+		}
 		String text = idx < 0 ? "Preset (" + label.apply(effective) + ")" : label.apply(values[idx]);
 		int cur = idx;
-		Button b = Button.builder(Component.literal(name + ": " + text), btn -> {
+		return Button.builder(Component.literal(text), btn -> {
 			int next = cur + 1;
 			set.accept(next >= values.length ? "" : key(values[next]));
 			rebuildWidgets();
-		}).tooltip(Tooltip.create(Component.literal(tip))).build();
-		return b;
+		}).build();
 	}
 
 	private static String key(Object v) {
 		return v instanceof Enum<?> e ? e.name() : v.toString();
 	}
 
-	private interface BoolSetter {
-		void set(boolean v);
-	}
-
-	private static AbstractWidget toggle(String name, boolean value, BoolSetter setter, String tip) {
-		CycleButton<Boolean> b = CycleButton.onOffBuilder(value)
-			.create(0, 0, 150, 20, Component.literal(name), (btn, v) -> setter.set(v));
-		b.setTooltip(Tooltip.create(Component.literal(tip)));
-		return b;
-	}
-
-	/**
-	 * Integer slider. With {@code auto}, the leftmost position means -1 ("Auto": chosen per device).
-	 */
-	private static AbstractWidget slider(String name, int min, int max, int step, boolean auto, String unit,
-										 IntSupplier get, IntConsumer set, String tip) {
+	/** Integer slider. With {@code auto}, the leftmost position means -1 ("Auto": chosen per device). */
+	private static AbstractWidget slider(int min, int max, int step, boolean auto, String unit,
+										 IntSupplier get, IntConsumer set) {
 		int steps = (max - min) / step + (auto ? 1 : 0);
 		int cur = get.getAsInt();
 		int pos = cur < 0 && auto ? 0 : (Math.clamp(cur, min, max) - min) / step + (auto ? 1 : 0);
-		AbstractSliderButton s = new AbstractSliderButton(0, 0, 150, 20, Component.empty(), steps == 0 ? 0 : (double) pos / steps) {
+		return new AbstractSliderButton(0, 0, 150, 20, Component.empty(), steps == 0 ? 0 : (double) pos / steps) {
 			{
 				updateMessage();
 			}
@@ -295,8 +349,7 @@ public final class FarViewScreen extends Screen {
 			@Override
 			protected void updateMessage() {
 				int v = valueOf();
-				String text = v < 0 ? "Auto" : v + (unit.isEmpty() ? "" : " " + unit);
-				setMessage(Component.literal(name + ": " + text));
+				setMessage(Component.literal(v < 0 ? "Auto" : v + unit));
 			}
 
 			@Override
@@ -304,7 +357,17 @@ public final class FarViewScreen extends Screen {
 				set.accept(valueOf());
 			}
 		};
-		s.setTooltip(Tooltip.create(Component.literal(tip)));
-		return s;
+	}
+
+	private static String statusLine() {
+		LodRenderer r = FarView.renderer();
+		LodWorld w = FarView.world();
+		StringBuilder sb = new StringBuilder(DeviceProfile.get().toString());
+		if (FarView.rendererFailed()) sb.append(" | renderer error, see log");
+		if (r != null) {
+			sb.append(String.format(" | %d nodes, %.0f MB", r.statDrawn, r.arena().used() / 1048576.0));
+		}
+		if (w != null) sb.append(" | generated ").append(w.generatedNodes.get());
+		return sb.toString();
 	}
 }

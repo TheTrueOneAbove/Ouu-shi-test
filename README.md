@@ -82,6 +82,21 @@ what the current preset picks.
 Switching between detail levels uses a small margin (a node splits at the threshold and merges back
 15% further out), so terrain does not pop back and forth as you walk along the boundary.
 
+## Zoom
+
+While you zoom in (Zoomify, OptiFine-style zoom, or anything that narrows the FOV), LOD detail goes up by the
+same factor, like Distant Horizons: the terrain you are looking at gets finer LODs, and areas outside the view
+cone stay coarse so nothing is wasted. It follows the game's real FOV, so it works with any zoom mod that
+changes it. Turn it off with **Zoom Detail Boost**.
+
+## LOD quality
+
+Terrain you have not visited is generated from the world generator's height function. **LOD Quality** sets how
+closely that is sampled: *Fast* every 2 blocks near you and 4 further out, *Balanced* every 2 blocks out to
+8-block columns, *Fine* every single block near you. Presets pick it (Low = Fast, Medium = Balanced, High and
+Extreme = Fine; Auto = Fine on PC and Snapdragon 8 Elite). Raising it rebuilds the generated LODs once.
+Terrain you have loaded in the real world is always exact.
+
 ## Looks
 
 - **Shading:** every side of the terrain gets its own brightness like vanilla blocks, plus sky light,
@@ -112,11 +127,13 @@ Open it any of these ways:
 - The **"FarView..." button** in the top-left corner of the Options screen (handy on phones)
 - `/farview config`
 
-Settings are split into tabs, like Distant Horizons' menu:
+The menu is laid out like Distant Horizons': tabs on top, a scrolling list with each option's name on the
+left and its control on the right (mouse wheel to scroll), and a description of the hovered option at the bottom.
 
-- **Graphics:** quality preset, on/off, LOD distance, full-detail radius, vertical quality, detail
-  drop-off, horizontal resolution, block texture, shading, transparent water, water opacity, fog, cave
-  culling
+- **Quality:** quality preset, LODs on/off, LOD render distance, LOD quality (how accurately unexplored
+  terrain is generated: Fast / Balanced / Fine), drop-off distance, horizontal quality (drop-off speed), max
+  horizontal resolution, vertical quality, zoom detail boost
+- **Appearance:** block texture, shading, transparent water, water opacity, fog, cave culling
 - **Generation:** unexplored-terrain generator, fake trees, delete stored LODs
 - **Performance:** worker threads, upload per frame, GPU memory cap, pause threshold, GPU multi-draw
 
@@ -178,6 +195,8 @@ applies the changes immediately, and **Cancel** throws them away.
 | `waterOpacity` | auto | Water opacity in percent (auto = the water texture's own) |
 | `lodDistanceChunks` | auto | How far LODs reach |
 | `detailDistance` | auto | Blocks out to which full 1-block detail is kept; each level beyond doubles it |
+| `generationDetail` | preset | `FAST`, `BALANCED`, `FINE` |
+| `zoomDetail` | `true` | More LOD detail while zoomed in |
 | `generator` | `true` | Generate LODs for unexplored terrain (singleplayer) |
 | `fakeTrees` | `true` | Simplified tree canopies in generated forests |
 | `caveCulling` | `true` | Fill underground air pockets |

@@ -106,7 +106,7 @@ public final class LodWorld {
 			try {
 				NodeData before = n.data;
 				NodeData.Builder b = generator.generate(n.level, n.x, n.z, before, table, cfg.fakeTrees,
-					Columns.stored(n.level), cfg.rGenSamplesStep);
+					Columns.stored(n.level), cfg.rGenDetail.step(n.level));
 				synchronized (n) {
 					// Ingestion may have landed while we were generating: never overwrite real columns.
 					NodeData cur = n.data;
@@ -303,7 +303,8 @@ public final class LodWorld {
 	// ------------------------------------------------------------------------------------------------
 
 	/** Periodic: save dirty nodes, unload far ones. Called from the client thread. */
-	public void maintain(int lodRadius, int detailDistance, double growth) {
+
+	public void maintain(int lodRadius, double detailDistance, double growth) {
 		long now = System.currentTimeMillis();
 		if (now - lastMaintenance < 2000) return;
 		lastMaintenance = now;
