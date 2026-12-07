@@ -28,8 +28,8 @@ public final class LodNode {
 	public int gpuOrigin;
 	public int gpuVersion = -1;
 	/** Quad offset/count per face group, relative to gpuOffset. */
-	public final int[] faceStart = new int[6];
-	public final int[] faceCount = new int[6];
+	public final int[] faceStart = new int[dev.farview.mesh.LodMesher.GROUPS];
+	public final int[] faceCount = new int[dev.farview.mesh.LodMesher.GROUPS];
 	public int minY, maxY;
 	public boolean meshEmpty;
 	public long lastDrawnFrame;

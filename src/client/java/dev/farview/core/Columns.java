@@ -137,6 +137,8 @@ public final class Columns {
 			for (int i = 0; i + 1 < n; i++) {
 				long score = (long) Seg.bottom(c[i]) - Seg.top(c[i + 1]);
 				if (Seg.cap(c[i])) score += 1L << 32;
+				// Keep water separate from what is under it as long as possible: it is drawn see-through.
+				if ((Seg.mat(c[i]) == Seg.MAT_WATER) != (Seg.mat(c[i + 1]) == Seg.MAT_WATER)) score += 1L << 33;
 				if (score < bestScore) { bestScore = score; best = i; }
 			}
 			long up = c[best], lo = c[best + 1];

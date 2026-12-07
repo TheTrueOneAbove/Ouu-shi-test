@@ -14,21 +14,28 @@ layout(std140) uniform Fog {
     float FogCloudsEnd;
 };
 
-// Per batch: view rotation, origin relative to the camera (xyz) + vanilla clip radius (w),
-// and (daylight, ambient, unused, depth push).
+// Per batch:
+//   LodViewMat  view rotation
+//   LodOrigin   origin relative to the camera (xyz), vanilla clip radius (w)
+//   LodParams   daylight, ambient, unused, depth push
+//   LodStyle    noise texture strength, water opacity, shading (AO) strength, unused
 layout(std140) uniform FarViewFrame {
     mat4 LodViewMat;
     vec4 LodOrigin;
     vec4 LodParams;
+    vec4 LodStyle;
 };
 
 in ivec4 QuadPos;
 in uvec2 QuadSize;
 in vec4 QuadColor;
 
-flat out vec4 vColor;
-out vec3 vRel;
+flat out vec4 vColor;   // rgb lit colour, a = material
+out vec3 vRel;          // position relative to the camera
+out vec3 vTex;          // xy: face-plane position in blocks (world anchored), z: height above quad base
+flat out vec2 vInfo;    // x: column width in blocks, y: face
 
+// Directional shade like vanilla: down, up, north, south, west, east.
 const float FACE_SHADE[6] = float[6](0.5, 1.0, 0.8, 0.8, 0.6, 0.6);
 
 float brightness(float l) {
@@ -50,24 +57,35 @@ void main() {
     float h = float(QuadSize.y);
 
     vec3 p = vec3(float(QuadPos.x) * s, float(QuadPos.y), float(QuadPos.z) * s);
+    vec2 plane;
+    float up = 0.0;
     if (face < 2) {
         p.x += u * w * s;
         p.z += v * h * s;
+        plane = p.xz;
     } else if (face < 4) {
         p.x += u * w * s;
         p.y += v * h;
+        plane = p.xy;
+        up = v * h;
     } else {
         p.z += u * w * s;
         p.y += v * h;
+        plane = p.zy;
+        up = v * h;
     }
 
     vec3 rel = p + LodOrigin.xyz;
     vRel = rel;
+    vTex = vec3(plane, up);
+    vInfo = vec2(s, float(face));
     gl_Position = ProjMat * LodViewMat * vec4(rel * LodParams.w, 1.0);
 
     float sky = brightness(float((meta >> 7) & 15)) * LodParams.x;
     float blk = brightness(float((meta >> 11) & 15));
     float light = LodParams.y + (1.0 - LodParams.y) * max(sky, blk);
-    vec3 rgb = QuadColor.rgb * FACE_SHADE[face] * light;
-    vColor = vec4(rgb, 1.0);
+    float mat = floor(QuadColor.a * 255.0 + 0.5);
+    // Water is lit mostly from above; keep its sides from turning dark.
+    float shade = mat == 1.0 ? mix(1.0, FACE_SHADE[face], 0.5) : FACE_SHADE[face];
+    vColor = vec4(QuadColor.rgb * shade * light, mat);
 }

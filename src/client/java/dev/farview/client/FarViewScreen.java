@@ -64,6 +64,15 @@ public final class FarViewScreen extends Screen {
 		List<AbstractWidget> opts = new ArrayList<>();
 		switch (tab) {
 			case GRAPHICS -> {
+				FarViewConfig.Quality q = FarViewConfig.Quality.parse(cfg.quality);
+				opts.add(Button.builder(Component.literal("Quality: " + q.label + (cfg.customized() ? " (custom)" : "")), b -> {
+					FarViewConfig.Quality[] all = FarViewConfig.Quality.values();
+					// Clicking a customized preset first resets it; after that it moves on to the next one.
+					cfg.applyPreset(cfg.customized() ? q : all[(q.ordinal() + 1) % all.length]);
+					rebuildWidgets();
+				}).tooltip(Tooltip.create(Component.literal(
+					"Low / Medium / High / Extreme, or Auto (tuned for this device). Sets distance, detail, texture and shading; "
+						+ "changing one of those afterwards makes it Custom."))).build());
 				opts.add(toggle("LODs enabled", cfg.enabled, v -> cfg.enabled = v,
 					"Master switch for all far terrain."));
 				opts.add(slider("LOD distance", 16, 1024, 16, true, "chunks",
@@ -75,6 +84,17 @@ public final class FarViewScreen extends Screen {
 				opts.add(slider("Vertical detail", 2, 32, 1, true, "layers",
 					() -> cfg.maxSegments, v -> cfg.maxSegments = v,
 					"Overhangs, caves and floating terrain kept per column. Lower is faster."));
+				opts.add(slider("Block texture", 0, 200, 10, true, "%",
+					() -> cfg.lodTexture, v -> cfg.lodTexture = v,
+					"Per-block colour variation, like a blurred block texture. Costs almost nothing. 0 = flat colours."));
+				opts.add(slider("Shading", 0, 100, 10, true, "%",
+					() -> cfg.shading, v -> cfg.shading = v,
+					"Soft shadow where walls meet the ground, on top of the per-side lighting."));
+				opts.add(toggle("Transparent water", cfg.transparentWater, v -> cfg.transparentWater = v,
+					"See the sea floor through LOD water, like real water."));
+				opts.add(slider("Water opacity", 10, 100, 5, true, "%",
+					() -> cfg.waterOpacity, v -> cfg.waterOpacity = v,
+					"How see-through LOD water is. Auto = 70%."));
 				opts.add(toggle("Extend fog to LOD edge", cfg.extendFog, v -> cfg.extendFog = v,
 					"Moves the distance fog out to the end of the LODs."));
 				opts.add(toggle("Cave culling", cfg.caveCulling, v -> cfg.caveCulling = v,
@@ -117,13 +137,17 @@ public final class FarViewScreen extends Screen {
 		// Two columns of options
 		int colW = Math.min(200, (this.width - 30) / 2);
 		int y0 = top + 28;
+		int rows = (opts.size() + 1) / 2;
+		// Squeeze rows on short screens (phones at a large GUI scale) so nothing hides behind the footer.
+		int rowH = Math.max(18, Math.min(24, (this.height - 30 - y0) / Math.max(1, rows)));
+		int btnH = Math.min(20, rowH - 2);
 		for (int i = 0; i < opts.size(); i++) {
 			AbstractWidget w = opts.get(i);
 			int col = i & 1, row = i >> 1;
 			w.setX(col == 0 ? cx - colW - 4 : cx + 4);
-			w.setY(y0 + row * 24);
+			w.setY(y0 + row * rowH);
 			w.setWidth(colW);
-			w.setHeight(20);
+			w.setHeight(btnH);
 			addRenderableWidget(w);
 		}
 
@@ -145,6 +169,11 @@ public final class FarViewScreen extends Screen {
 
 	private static void copy(FarViewConfig from, FarViewConfig to) {
 		to.enabled = from.enabled;
+		to.quality = from.quality;
+		to.lodTexture = from.lodTexture;
+		to.shading = from.shading;
+		to.transparentWater = from.transparentWater;
+		to.waterOpacity = from.waterOpacity;
 		to.lodDistanceChunks = from.lodDistanceChunks;
 		to.detailDistance = from.detailDistance;
 		to.generator = from.generator;

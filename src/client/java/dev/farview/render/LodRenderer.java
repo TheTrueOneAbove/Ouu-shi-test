@@ -38,10 +38,10 @@ public final class LodRenderer {
 	private final Matrix4f cullProj = new Matrix4f();
 
 	private static final ByteBuffer ZEROS = MemoryUtil.memCalloc(Arena.ALIGN);
-	private ByteBuffer uniforms = MemoryUtil.memAlloc(RenderBackend.UNIFORM_SLOT * 4);
+	private ByteBuffer uniforms = MemoryUtil.memAlloc(RenderBackend.UNIFORM_SLOT * 8);
 	private ByteBuffer commands = MemoryUtil.memAlloc(RenderBackend.COMMAND_BYTES * 4096);
 	private int[] cmdArray = new int[4 * 4096];
-	private final RenderBackend.Batch[] batches = new RenderBackend.Batch[4];
+	private final RenderBackend.Batch[] batches = new RenderBackend.Batch[8];
 	private int batchCount;
 
 	private int originX = Integer.MIN_VALUE, originZ, originId, prevOriginId = -1;
@@ -72,6 +72,8 @@ public final class LodRenderer {
 		Minecraft mc = Minecraft.getInstance();
 		ClientLevel level = mc.level;
 		freeEvicted(world);
+		if (backend.beginFrame()) rebuildGpu(world);
+		quadBytes = backend.quadBytes();
 		if (!cfg.enabled || world == null || level == null) return;
 		BlockColors.ensureBuilt();
 
@@ -128,6 +130,25 @@ public final class LodRenderer {
 			world.setOrigin(originX, originZ, originId);
 			world.remeshAll();
 		}
+	}
+
+	private int quadBytes = Mesh.QUAD_BYTES;
+
+	/** The GPU geometry format changed: drop every uploaded mesh and build them again. */
+	private void rebuildGpu(LodWorld world) {
+		for (LodNode n : new ArrayList<>(onGpu)) {
+			freeGpu(n);
+			n.gpuVersion = -1;
+		}
+		onGpu.clear();
+		arena.reset();
+		if (world != null) world.remeshAll();
+		FarView.LOG.info("LOD geometry format changed ({} bytes per quad); rebuilding meshes", backend.quadBytes());
+	}
+
+	private long maxGpuBytes(FarViewConfig cfg) {
+		// Shader-pack geometry is 13x larger per quad; allow it more room so the same distance still fits.
+		return quadBytes == Mesh.QUAD_BYTES ? cfg.rMaxGpuBytes : cfg.rMaxGpuBytes * 3;
 	}
 
 	private boolean drawable(LodNode n) {
@@ -213,7 +234,7 @@ public final class LodRenderer {
 				m.free();
 				continue;
 			}
-			long bytes = (long) m.quads * Mesh.QUAD_BYTES;
+			long bytes = (long) m.quads * quadBytes;
 			if (spent > 0 && spent + bytes > budget) {
 				// Out of budget this frame: put it back unless a newer one arrived meanwhile.
 				synchronized (n) {
@@ -240,12 +261,12 @@ public final class LodRenderer {
 	}
 
 	private boolean place(LodNode n, Mesh m, FarViewConfig cfg) {
-		long bytes = (long) m.quads * Mesh.QUAD_BYTES;
+		long bytes = (long) m.quads * quadBytes;
 		long off = -1;
 		if (bytes > 0) {
 			off = allocate(bytes, cfg);
 			if (off < 0) return false;
-			backend.upload(off, m.data);
+			backend.upload(off, backend.expand(m.data, m.quads));
 			int pad = (int) (Arena.round(bytes) - bytes);
 			if (pad > 0) backend.upload(off + bytes, ZEROS.duplicate().limit(pad));
 		}
@@ -254,7 +275,7 @@ public final class LodRenderer {
 		n.gpuBytes = bytes;
 		n.meshEmpty = bytes == 0;
 		int start = 0;
-		for (int f = 0; f < 6; f++) {
+		for (int f = 0; f < LodMesher.GROUPS; f++) {
 			n.faceStart[f] = start;
 			n.faceCount[f] = m.faceCount[f];
 			start += m.faceCount[f];
@@ -275,7 +296,7 @@ public final class LodRenderer {
 		}
 		long off = arena.alloc(bytes);
 		if (off >= 0) return off;
-		long max = cfg.rMaxGpuBytes;
+		long max = maxGpuBytes(cfg);
 		if (arena.size() < max) {
 			long newSize = Math.min(max, Math.max(arena.size() + Arena.round(bytes), arena.size() * 3 / 2));
 			if (backend.resizeArena(newSize, arena.highWater())) {
@@ -330,7 +351,8 @@ public final class LodRenderer {
 
 		// Without GPU multi-draw (e.g. GLES translation layers) every command is a real draw call: draw whole
 		// nodes and merge nodes that are adjacent in GPU memory, instead of culling individual face groups.
-		boolean fewDraws = !(backend.supportsIndirect() && FarView.config().allowIndirectDraw);
+		boolean perNode = backend.perNodeDraws();
+		boolean fewDraws = !perNode && !(backend.supportsIndirect() && FarView.config().allowIndirectDraw);
 		// Near to far: lets early depth rejection skip hidden far geometry (Adreno LRZ, desktop early-Z).
 		int n = draw.size();
 		Integer[] order = new Integer[n];
@@ -349,71 +371,106 @@ public final class LodRenderer {
 		// Absolute puts are bounds-checked against the limit, which the previous frame shrank.
 		uniforms.clear();
 		lastCmdEnd = -1;
+		cmdTag = 4;
 		int cmd = 0;
 		statDrawn = 0;
 		statCulled = 0;
 		statQuads = 0;
 		batchCount = 0;
-		// Batch order: [current origin, no clip], [current, clip], [previous, no clip], [previous, clip]
-		for (int pass = 0; pass < 4; pass++) {
-			int wantOrigin = pass < 2 ? originId : prevOriginId;
-			boolean wantClip = (pass & 1) == 1;
-			if (wantOrigin < 0) continue;
-			int first = cmd;
-			lastCmdEnd = -1;
-			for (int oi = 0; oi < n; oi++) {
-				int i = order[oi];
-				LodNode d = draw.get(i);
-				if (d.gpuOrigin != wantOrigin || drawClip.get(i) != wantClip) continue;
-				float minX = (float) (d.minBlockX() - camX), minZ = (float) (d.minBlockZ() - camZ);
-				float maxX = minX + d.span(), maxZ = minZ + d.span();
-				float minY = (float) (d.minY - camY), maxY = (float) (d.maxY + 1 - camY);
-				if (!frustum.testAab(minX, minY, minZ, maxX, maxY, maxZ)) {
-					statCulled++;
-					continue;
-				}
-				d.lastDrawnFrame = frame;
-				statDrawn++;
-				boolean[] vis = {
-					maxY > 0,          // DOWN faces are visible from below
-					minY < 0,          // UP faces visible from above
-					maxZ > 0,          // NORTH (-Z) faces visible when camera is at smaller z
-					minZ < 0,          // SOUTH
-					maxX > 0,          // WEST
-					minX < 0           // EAST
-				};
-				int base = (int) (d.gpuOffset / Mesh.QUAD_BYTES);
-				if (fewDraws) {
-					// Whole allocation: the zero-filled padding quads have no area and draw nothing.
-					int total = (int) (Arena.round(d.gpuBytes) / Mesh.QUAD_BYTES);
-					statQuads += d.faceStart[5] + d.faceCount[5];
-					cmd = addCommand(cmd, base, total);
-					continue;
-				}
-				int runFirst = -1, runCount = 0;
-				for (int f = 0; f < 6; f++) {
-					int c = d.faceCount[f];
-					if (c == 0 || !vis[f]) continue;
-					int fi = base + d.faceStart[f];
-					statQuads += c;
-					if (runFirst >= 0 && runFirst + runCount == fi) {
-						runCount += c;
-					} else {
-						if (runFirst >= 0) cmd = addCommand(cmd, runFirst, runCount);
-						runFirst = fi;
-						runCount = c;
-					}
-				}
-				if (runFirst >= 0) cmd = addCommand(cmd, runFirst, runCount);
+		// Frustum test once per node; 0 = culled, otherwise bits of visible face groups.
+		if (visMask.length < n) visMask = new int[Math.max(n, visMask.length * 2)];
+		for (int i = 0; i < n; i++) {
+			LodNode d = draw.get(i);
+			float minX = (float) (d.minBlockX() - camX), minZ = (float) (d.minBlockZ() - camZ);
+			float maxX = minX + d.span(), maxZ = minZ + d.span();
+			float minY = (float) (d.minY - camY), maxY = (float) (d.maxY + 1 - camY);
+			if (!frustum.testAab(minX, minY, minZ, maxX, maxY, maxZ)) {
+				statCulled++;
+				visMask[i] = 0;
+				continue;
 			}
-			if (cmd > first) {
-				RenderBackend.Batch b = batches[batchCount];
-				b.uniformSlot = batchCount;
-				b.clip = wantClip;
-				b.firstCommand = first;
-				b.commandCount = cmd - first;
-				writeUniforms(batchCount, pass < 2 ? originX : prevOriginX, pass < 2 ? originZ : prevOriginZ, level);
-				batchCount++;
+			d.lastDrawnFrame = frame;
+			statDrawn++;
+			visMask[i] = (maxY > 0 ? 1 : 0)   // DOWN faces are visible from below
+				| (minY < 0 ? 2 : 0)          // UP faces visible from above
+				| (maxZ > 0 ? 4 : 0)          // NORTH (-Z) faces visible when the camera is at smaller z
+				| (minZ < 0 ? 8 : 0)          // SOUTH
+				| (maxX > 0 ? 16 : 0)         // WEST
+				| (minX < 0 ? 32 : 0)         // EAST
+				| 64                          // water: drawn from both sides
+				| (1 << 30);                  // marks "not culled"
+		}
+		boolean seeThrough = FarView.config().rTransparentWater;
+		// Batch order: opaque first, then water. Within each: [current origin, no clip], [current, clip],
+		// [previous, no clip], [previous, clip].
+		for (int water = 0; water < 2; water++) {
+			for (int pass = 0; pass < 4; pass++) {
+				int wantOrigin = pass < 2 ? originId : prevOriginId;
+				boolean wantClip = (pass & 1) == 1;
+				if (wantOrigin < 0) continue;
+				int first = cmd;
+				lastCmdEnd = -1;
+				for (int oi = 0; oi < n; oi++) {
+					int i = order[oi];
+					int vis = visMask[i];
+					if (vis == 0) continue;
+					LodNode d = draw.get(i);
+					if (d.gpuOrigin != wantOrigin || drawClip.get(i) != wantClip) continue;
+					int base;
+					if (perNode) {
+						// Each node is its own vertex range: never merge across nodes.
+						lastCmdEnd = -1;
+						cmdTag = (int) (d.gpuOffset / Arena.ALIGN);
+						base = 0;
+					} else {
+						base = (int) (d.gpuOffset / quadBytes);
+					}
+					int wStart = d.faceStart[LodMesher.WATER_GROUP], wCount = d.faceCount[LodMesher.WATER_GROUP];
+					if (water == 1) {
+						if (wCount > 0) {
+							statQuads += wCount;
+							cmd = addCommand(cmd, base + wStart, wCount);
+						}
+						continue;
+					}
+					if (fewDraws) {
+						// Whole opaque range; with no water, the whole allocation (the zero-filled padding quads
+						// have no area and draw nothing) so neighbouring nodes in memory merge into one draw.
+						int total = wCount == 0 ? (int) (Arena.round(d.gpuBytes) / quadBytes) : wStart;
+						statQuads += wStart;
+						if (total > 0) cmd = addCommand(cmd, base, total);
+						continue;
+					}
+					int runFirst = -1, runCount = 0;
+					for (int f = 0; f < 6; f++) {
+						int c = d.faceCount[f];
+						if (c == 0 || (vis & (1 << f)) == 0) continue;
+						int fi = base + d.faceStart[f];
+						statQuads += c;
+						if (runFirst >= 0 && runFirst + runCount == fi) {
+							runCount += c;
+						} else {
+							if (runFirst >= 0) cmd = addCommand(cmd, runFirst, runCount);
+							runFirst = fi;
+							runCount = c;
+						}
+					}
+					if (runFirst >= 0) cmd = addCommand(cmd, runFirst, runCount);
+				}
+				if (cmd > first) {
+					RenderBackend.Batch b = batches[batchCount];
+					b.uniformSlot = batchCount;
+					b.clip = wantClip;
+					b.water = water == 1 && seeThrough;
+					b.firstCommand = first;
+					b.commandCount = cmd - first;
+					int bx = pass < 2 ? originX : prevOriginX, bz = pass < 2 ? originZ : prevOriginZ;
+					b.ox = (float) (bx - camX);
+					b.oy = (float) -camY;
+					b.oz = (float) (bz - camZ);
+					writeUniforms(batchCount, bx, bz, level);
+					batchCount++;
+				}
 			}
 		}
 		statCommands = cmd;
@@ -424,7 +481,15 @@ public final class LodRenderer {
 		commands.flip();
 		uniforms.position(0).limit(batchCount * RenderBackend.UNIFORM_SLOT);
 		backend.prepareFrame(uniforms, batchCount, commands, cmd);
+		int maxQuads = 0;
+		for (int i = 0; i < cmd; i++) maxQuads = Math.max(maxQuads, cmdArray[i * 4 + 1]);
+		backend.prepareBatches(batches, batchCount, viewRot, maxQuads);
 	}
+
+	/** Word 0 of new commands: 4 corners for instanced draws, or the node offset for per-node draws. */
+	private int cmdTag = 4;
+
+	private int[] visMask = new int[256];
 
 	private int lastCmdEnd = -1;
 
@@ -442,7 +507,7 @@ public final class LodRenderer {
 			commands = MemoryUtil.memAlloc(cmdArray.length * 4);
 		}
 		int o = cmd * 4;
-		cmdArray[o] = 4;
+		cmdArray[o] = cmdTag;
 		cmdArray[o + 1] = count;
 		cmdArray[o + 2] = 0;
 		cmdArray[o + 3] = firstInstance;
@@ -465,6 +530,11 @@ public final class LodRenderer {
 		// Push LOD geometry 0.02% further from the eye: same screen position, slightly deeper, so real
 		// terrain always wins depth ties where both overlap.
 		uniforms.putFloat(base + 92, 1.0002f);
+		FarViewConfig cfg = FarView.config();
+		uniforms.putFloat(base + 96, cfg.rTextureStrength);
+		uniforms.putFloat(base + 100, cfg.rWaterOpacity);
+		uniforms.putFloat(base + 104, cfg.rShading);
+		uniforms.putFloat(base + 108, 0.0f);
 	}
 
 	/** Called from the version hook inside (or right after) the opaque terrain pass. */

@@ -16,6 +16,8 @@ public final class FarViewConfig {
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
 	public boolean enabled = true;
+	/** Quality preset (like Distant Horizons): AUTO (tuned per device), LOW, MEDIUM, HIGH or EXTREME. */
+	public String quality = "AUTO";
 	/** How far LODs reach, in chunks. */
 	public int lodDistanceChunks = -1;
 	/** Distance (blocks) out to which full 1-block detail is kept. Every level beyond doubles it. */
@@ -40,6 +42,14 @@ public final class FarViewConfig {
 	public int throttleFrameMs = -1;
 	/** Use GPU indirect multi-draw when the device supports it. */
 	public boolean allowIndirectDraw = true;
+	/** Procedural block texture strength in percent (0 = flat colours); -1 = from the preset. */
+	public int lodTexture = -1;
+	/** Shading (soft occlusion at the foot of walls) strength in percent; -1 = from the preset. */
+	public int shading = -1;
+	/** Draw LOD water see-through, so you can see the sea floor. */
+	public boolean transparentWater = true;
+	/** Water opacity in percent; -1 = auto (70). */
+	public int waterOpacity = -1;
 
 	// Resolved values (not saved).
 	public transient int rLodDistanceBlocks;
@@ -51,6 +61,54 @@ public final class FarViewConfig {
 	public transient int rMaxSegments;
 	public transient int rThrottleMs;
 	public transient int rGenSamplesStep;
+	public transient Quality rQuality;
+	public transient float rTextureStrength;
+	public transient float rShading;
+	public transient float rWaterOpacity;
+	public transient boolean rTransparentWater;
+
+	/** Visual presets. AUTO uses the device profile. */
+	public enum Quality {
+		AUTO("Auto (device)", 0, 0, 0, -1, -1),
+		LOW("Low", 64, 96, 4, 0, 0),
+		MEDIUM("Medium", 128, 160, 8, 60, 60),
+		HIGH("High", 256, 256, 12, 100, 100),
+		EXTREME("Extreme", 512, 384, 20, 100, 100);
+
+		public final String label;
+		final int chunks, detail, segs, texture, shading;
+
+		Quality(String label, int chunks, int detail, int segs, int texture, int shading) {
+			this.label = label;
+			this.chunks = chunks;
+			this.detail = detail;
+			this.segs = segs;
+			this.texture = texture;
+			this.shading = shading;
+		}
+
+		public static Quality parse(String s) {
+			if (s != null) {
+				for (Quality q : values()) if (q.name().equalsIgnoreCase(s.trim())) return q;
+			}
+			return AUTO;
+		}
+	}
+
+	/** True when a visual setting overrides the preset. */
+	public boolean customized() {
+		return lodDistanceChunks > 0 || detailDistance > 0 || maxSegments > 0 || lodTexture >= 0 || shading >= 0;
+	}
+
+	/** Select a preset: visual settings go back to following it. */
+	public void applyPreset(Quality q) {
+		quality = q.name();
+		lodDistanceChunks = -1;
+		detailDistance = -1;
+		maxSegments = -1;
+		lodTexture = -1;
+		shading = -1;
+	}
 
 	public static Path path() {
 		return FabricLoader.getInstance().getConfigDir().resolve("farview.json");
@@ -98,6 +156,23 @@ public final class FarViewConfig {
 				chunks = 256; detail = 256; workers = Math.max(2, Math.min(8, dev.cpuCores / 2)); uploadKb = 8192; maxMb = 1536; initMb = 96; segs = 16; throttle = 0; step = 2;
 			}
 		}
+		Quality q = rQuality = Quality.parse(quality);
+		int texture = dev.isMobile() ? 80 : 100, shade = dev.isMobile() ? 80 : 100;
+		if (q != Quality.AUTO) {
+			// Scale the memory cap with the reach the preset asks for (area grows with distance, but coarser
+			// levels keep the growth well below quadratic).
+			double scale = Math.clamp((double) q.chunks / chunks, 0.5, 2.5);
+			maxMb = (int) (maxMb * scale);
+			chunks = q.chunks;
+			detail = q.detail;
+			segs = q.segs;
+			texture = q.texture;
+			shade = q.shading;
+		}
+		rTextureStrength = Math.clamp(lodTexture >= 0 ? lodTexture : texture, 0, 200) / 100f;
+		rShading = Math.clamp(shading >= 0 ? shading : shade, 0, 100) / 100f;
+		rWaterOpacity = Math.clamp(waterOpacity >= 0 ? waterOpacity : 70, 10, 100) / 100f;
+		rTransparentWater = transparentWater && rWaterOpacity < 1f;
 		rLodDistanceBlocks = Math.max(32, lodDistanceChunks > 0 ? lodDistanceChunks : chunks) * 16;
 		rLodDistanceBlocks = Math.min(rLodDistanceBlocks, 16384);
 		rDetailDistance = Math.max(64, detailDistance > 0 ? detailDistance : detail);

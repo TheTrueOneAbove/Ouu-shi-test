@@ -19,21 +19,27 @@ import org.lwjgl.system.MemoryUtil;
  *   rgba8 colour
  * </pre>
  * Faces are grouped DOWN, UP, NORTH, SOUTH, WEST, EAST so the renderer can skip whole groups that face
- * away from the camera.
+ * away from the camera, followed by one group with every water face (drawn translucent, after the rest).
+ *
+ * <p>Water is see-through: only solid neighbours hide a solid face, so the sea floor and underwater cliffs
+ * are meshed; water faces are only emitted where water meets air.
  */
 public final class LodMesher {
 	public static final int DOWN = 0, UP = 1, NORTH = 2, SOUTH = 3, WEST = 4, EAST = 5;
+	/** Extra group after the six opaque face groups: all water faces, drawn translucent. */
+	public static final int WATER_GROUP = 6;
+	public static final int GROUPS = 7;
 
 	private LodMesher() {}
 
 	/** Growable quad lists, one per face, reused per thread. */
 	private static final class Lists {
-		final long[][] a = new long[6][];
-		final long[][] b = new long[6][];
-		final int[] n = new int[6];
+		final long[][] a = new long[GROUPS][];
+		final long[][] b = new long[GROUPS][];
+		final int[] n = new int[GROUPS];
 
 		Lists() {
-			for (int i = 0; i < 6; i++) {
+			for (int i = 0; i < GROUPS; i++) {
 				a[i] = new long[1024];
 				b[i] = new long[1024];
 			}
@@ -69,16 +75,77 @@ public final class LodMesher {
 		int skirt = Math.max(4, 2 << level);
 		int lvlBits = (level & 15) << 3;
 
-		// ---- Up faces of each column's topmost segment: greedy rectangles ----
+		// ---- Up faces of each column's topmost segment, and of the sea floor right under surface water:
+		// greedy rectangles ----
+		greedyUp(L, d, false, unitX, unitZ, lvlBits);
+		greedyUp(L, d, true, unitX, unitZ, lvlBits);
+
+		// ---- Everything else per column ----
+		for (int z = 0; z < 32; z++) {
+			for (int x = 0; x < 32; x++) {
+				int c = (z << 5) | x;
+				int s = d.start(c), e = d.end(c);
+				for (int i = s; i < e; i++) {
+					long seg = d.seg(i);
+					int top = Seg.top(seg), bottom = Seg.bottom(seg);
+					boolean water = Seg.mat(seg) == Seg.MAT_WATER;
+					// Up face of lower segments (topmost handled by the greedy pass): where there is a gap above,
+					// or where water lies on top of something solid (the sea floor).
+					boolean underSurfaceWater = i == s + 1 && floorUnderWater(d, c);
+					if (i > s && !underSurfaceWater && (Seg.bottom(d.seg(i - 1)) > top + 1
+						|| (!water && Seg.mat(d.seg(i - 1)) == Seg.MAT_WATER))) {
+						quad(L, UP, unitX + x, top + 1, unitZ + z, lvlBits, seg, 1, 1);
+					}
+					// Down face, unless resting on the next segment or the world floor.
+					boolean floor = i + 1 < e ? Seg.top(d.seg(i + 1)) >= bottom - 1 : bottom <= worldMinY;
+					if (!floor && !water) quad(L, DOWN, unitX + x, bottom, unitZ + z, lvlBits, seg, 1, 1);
+
+					// Sides. "Topmost" = the surface you see from above, i.e. under any surface water.
+					boolean surface = i == s || underSurfaceWater;
+					side(L, NORTH, seg, top, bottom, d, nb[0], x, z - 1, unitX + x, unitZ + z, lvlBits, skirt, surface);
+					side(L, SOUTH, seg, top, bottom, d, nb[1], x, z + 1, unitX + x, unitZ + z + 1, lvlBits, skirt, surface);
+					side(L, WEST, seg, top, bottom, d, nb[2], x - 1, z, unitX + x, unitZ + z, lvlBits, skirt, surface);
+					side(L, EAST, seg, top, bottom, d, nb[3], x + 1, z, unitX + x + 1, unitZ + z, lvlBits, skirt, surface);
+				}
+			}
+		}
+
+		int total = 0;
+		for (int f = 0; f < GROUPS; f++) total += L.n[f];
+		int[] counts = L.n.clone();
+		ByteBuffer buf = null;
+		if (total > 0) {
+			buf = MemoryUtil.memAlloc(total * Mesh.QUAD_BYTES);
+			for (int f = 0; f < GROUPS; f++) {
+				long[] fa = L.a[f], fb = L.b[f];
+				for (int i = 0, n = L.n[f]; i < n; i++) {
+					buf.putLong(fa[i]);
+					buf.putLong(fb[i]);
+				}
+			}
+			buf.flip();
+		}
+		return new Mesh(buf, counts, total, dataVersion, originId, d.minY, d.maxY);
+	}
+
+	/** True when the column's top segment is water resting directly on a non-water segment. */
+	private static boolean floorUnderWater(NodeData d, int c) {
+		int s = d.start(c);
+		if (d.end(c) - s < 2) return false;
+		long w = d.seg(s), f = d.seg(s + 1);
+		return Seg.mat(w) == Seg.MAT_WATER && Seg.mat(f) != Seg.MAT_WATER && Seg.bottom(w) == Seg.top(f) + 1;
+	}
+
+	private static void greedyUp(Lists L, NodeData d, boolean seaFloor, int unitX, int unitZ, int lvlBits) {
 		long[] key = TOPKEY.get();
 		boolean[] used = USED.get();
 		for (int c = 0; c < NodeData.COLUMNS; c++) {
 			used[c] = false;
 			int s = d.start(c);
-			if (s == d.end(c)) { key[c] = 0; continue; }
-			long seg = d.seg(s);
-			// key: top y + colour + light, with bit 63 set so an empty column (0) never matches.
-			key[c] = (1L << 63) | (seg & 0x00FF_FFFF_FFFF_FFFL & ~(0xFFFL << 12)) ;
+			if (s == d.end(c) || (seaFloor && !floorUnderWater(d, c))) { key[c] = 0; continue; }
+			long seg = d.seg(seaFloor ? s + 1 : s);
+			// key: top y + colour + light + material, with bit 63 set so an empty column (0) never matches.
+			key[c] = (1L << 63) | (seg & 0x07FF_FFFF_FFFF_FFFFL & ~(0xFFFL << 12));
 		}
 		for (int z = 0; z < 32; z++) {
 			for (int x = 0; x < 32; x++) {
@@ -95,52 +162,10 @@ public final class LodMesher {
 					h++;
 				}
 				for (int dz = 0; dz < h; dz++) for (int dx = 0; dx < w; dx++) used[((z + dz) << 5) | (x + dx)] = true;
-				long seg = d.seg(d.start(c));
+				long seg = d.seg(d.start(c) + (seaFloor ? 1 : 0));
 				quad(L, UP, unitX + x, Seg.top(seg) + 1, unitZ + z, lvlBits, seg, w, h);
 			}
 		}
-
-		// ---- Everything else per column ----
-		for (int z = 0; z < 32; z++) {
-			for (int x = 0; x < 32; x++) {
-				int c = (z << 5) | x;
-				int s = d.start(c), e = d.end(c);
-				for (int i = s; i < e; i++) {
-					long seg = d.seg(i);
-					int top = Seg.top(seg), bottom = Seg.bottom(seg);
-					// Up face of lower segments (topmost handled by the greedy pass).
-					if (i > s && Seg.bottom(d.seg(i - 1)) > top + 1) {
-						quad(L, UP, unitX + x, top + 1, unitZ + z, lvlBits, seg, 1, 1);
-					}
-					// Down face, unless resting on the next segment or the world floor.
-					boolean floor = i + 1 < e ? Seg.top(d.seg(i + 1)) >= bottom - 1 : bottom <= worldMinY;
-					if (!floor) quad(L, DOWN, unitX + x, bottom, unitZ + z, lvlBits, seg, 1, 1);
-
-					// Sides.
-					side(L, NORTH, seg, top, bottom, d, nb[0], x, z - 1, unitX + x, unitZ + z, lvlBits, skirt, i == s);
-					side(L, SOUTH, seg, top, bottom, d, nb[1], x, z + 1, unitX + x, unitZ + z + 1, lvlBits, skirt, i == s);
-					side(L, WEST, seg, top, bottom, d, nb[2], x - 1, z, unitX + x, unitZ + z, lvlBits, skirt, i == s);
-					side(L, EAST, seg, top, bottom, d, nb[3], x + 1, z, unitX + x + 1, unitZ + z, lvlBits, skirt, i == s);
-				}
-			}
-		}
-
-		int total = 0;
-		for (int f = 0; f < 6; f++) total += L.n[f];
-		int[] counts = L.n.clone();
-		ByteBuffer buf = null;
-		if (total > 0) {
-			buf = MemoryUtil.memAlloc(total * Mesh.QUAD_BYTES);
-			for (int f = 0; f < 6; f++) {
-				long[] fa = L.a[f], fb = L.b[f];
-				for (int i = 0, n = L.n[f]; i < n; i++) {
-					buf.putLong(fa[i]);
-					buf.putLong(fb[i]);
-				}
-			}
-			buf.flip();
-		}
-		return new Mesh(buf, counts, total, dataVersion, originId, d.minY, d.maxY);
 	}
 
 	/**
@@ -159,8 +184,10 @@ public final class LodMesher {
 		} else {
 			src = self;
 		}
+		boolean water = Seg.mat(seg) == Seg.MAT_WATER;
 		if (src == null || !src.known(NodeData.idx(nx, nz))) {
-			// Unknown neighbour: emit a skirt rather than a full-height wall.
+			// Unknown neighbour: emit a skirt rather than a full-height wall (water needs none: it is flat).
+			if (water) return;
 			int b = Math.max(bottom, top - skirt);
 			sideQuad(L, face, seg, b, top, qx, qz, lvlBits);
 			return;
@@ -169,6 +196,8 @@ public final class LodMesher {
 		int curTop = top;
 		for (int i = src.start(nc), e = src.end(nc); i < e && curTop >= bottom; i++) {
 			long o = src.seg(i);
+			// Water hides only water (and is hidden by anything); solid faces show through water.
+			if (!water && Seg.mat(o) == Seg.MAT_WATER) continue;
 			int ot = Seg.top(o), ob = Seg.bottom(o);
 			if (ob > curTop) continue;
 			if (ot < bottom) break;
@@ -176,7 +205,7 @@ public final class LodMesher {
 			curTop = Math.min(curTop, ob - 1);
 		}
 		if (curTop >= bottom) sideQuad(L, face, seg, bottom, curTop, qx, qz, lvlBits);
-		else if (border && topmost) {
+		else if (border && topmost && !water) {
 			// Fully covered at a node border: still drop a short skirt (in the surface colour, reaching below a
 			// thin cap) so neighbours drawn at a different LOD level never show cracks.
 			sideQuad(L, face, seg, top - skirt, top, qx, qz, lvlBits);
@@ -195,7 +224,7 @@ public final class LodMesher {
 		// RGBA8 in memory order R, G, B, A (little-endian int: A<<24 | B<<16 | G<<8 | R).
 		int rgba = ((rgb >>> 16) & 0xFF) | (rgb & 0xFF00) | ((rgb & 0xFF) << 16) | (Seg.mat(seg) << 24);
 		long second = (w & 0xFFFFL) | ((long) (h & 0xFFFF) << 16) | ((long) rgba << 32);
-		L.add(face, first, second);
+		L.add(Seg.mat(seg) == Seg.MAT_WATER ? WATER_GROUP : face, first, second);
 	}
 
 	/** Render origin used for quad coordinates: snapped to the coarsest node grid. */
