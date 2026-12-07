@@ -129,7 +129,8 @@ public final class FarViewClient implements ClientModInitializer {
 		Workers wk = FarView.workers();
 		say(c, "device " + DeviceProfile.get() + ", enabled " + cfg.enabled + ", preset " + cfg.rQuality.label
 			+ (cfg.customized() ? " (custom)" : "") + ", radius " + (cfg.rLodDistanceBlocks / 16) + " chunks"
-			+ (r != null && r.backend().perNodeDraws() ? ", shader-pack mode" : ""));
+			+ (r != null && r.backend().perNodeDraws() ? ", shader-pack mode" : "")
+			+ (r != null ? String.format(", adaptive detail %.0f%%", r.quality() * 100) : ""));
 		if (r != null) {
 			say(c, String.format("gpu %s (%s), arena %.1f/%.1f MB, drawn %d nodes, culled %d, %d draws, %.2fM quads, upload %d KB/frame",
 				r.backend().deviceName(), r.backend().backendName(),

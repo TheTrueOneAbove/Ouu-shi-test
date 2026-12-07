@@ -35,6 +35,8 @@ public final class LodWorld {
 	private long lastMaintenance;
 	private volatile boolean closed;
 
+	/** Bumped whenever node data or meshes change, so the renderer knows to re-select. */
+	public final AtomicLong epoch = new AtomicLong();
 	public final AtomicLong generatedNodes = new AtomicLong();
 	public final AtomicLong ingestedChunks = new AtomicLong();
 	public final AtomicLong meshedNodes = new AtomicLong();
@@ -139,6 +141,7 @@ public final class LodWorld {
 		}
 		n.version.incrementAndGet();
 		n.state.set(LodNode.READY);
+		epoch.incrementAndGet();
 		queueMesh(n, 0);
 		remeshNeighbors(n);
 	}
@@ -297,6 +300,7 @@ public final class LodWorld {
 		if (old != null) old.free();
 		meshedNodes.incrementAndGet();
 		meshReady.add(n);
+		epoch.incrementAndGet();
 	}
 
 	/** Re-mesh every loaded node (used after the render origin moves). */

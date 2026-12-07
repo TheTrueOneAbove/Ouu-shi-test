@@ -93,10 +93,11 @@ public final class FarViewScreen extends Screen {
 					"How accurately terrain you have not visited is generated. Fine reads the world generator for every "
 						+ "block near you, so it matches real terrain; Fast is cheaper but blurrier. Raising it rebuilds "
 						+ "generated LODs once.");
-				row("Drop-off Distance", slider(64, 1024, 32, true, " blocks",
-					() -> cfg.detailDistance, v -> cfg.detailDistance = v),
-					"Distance out to which LODs keep full detail (1 block per column). Past it, detail halves step by step "
-						+ "(speed set by Horizontal Quality).");
+				row("Detail Distance", slider(4, 128, 2, true, " chunks",
+					() -> cfg.detailDistance > 0 ? cfg.detailDistance / 16 : -1, v -> cfg.detailDistance = v < 0 ? -1 : v * 16),
+					"LODs within this many chunks get the best detail allowed; past it, detail drops step by step (speed set "
+						+ "by Horizontal Quality). With Adaptive Quality on, FPS is protected: detail is trimmed automatically "
+						+ "if it costs too much.");
 				row("Horizontal Quality", choice(FarViewConfig.Dropoff.values(), cfg.rDropoff, v -> v.label, cfg.dropoff,
 					v -> cfg.dropoff = v),
 					"How quickly LOD detail falls off with distance. Higher keeps fine detail further out, at a cost.");
@@ -154,6 +155,10 @@ public final class FarViewScreen extends Screen {
 					"Most GPU memory LOD geometry may use.");
 				row("Pause Work Above", slider(0, 60, 1, true, " ms", () -> cfg.throttleFrameMs, v -> cfg.throttleFrameMs = v),
 					"Background work pauses while frames take longer than this. 0 = never pause.");
+				row("Adaptive Quality", toggle(cfg.adaptiveQuality, v -> cfg.adaptiveQuality = v),
+					"Lowers LOD detail on its own whenever the frame rate drops below the target, and raises it again when there is room.");
+				row("Target FPS", slider(20, 240, 5, false, " fps", () -> cfg.targetFps, v -> cfg.targetFps = v),
+					"Frame rate Adaptive Quality aims for.");
 				row("GPU Multi-draw", toggle(cfg.allowIndirectDraw, v -> cfg.allowIndirectDraw = v),
 					"Draws all LODs in a few GPU calls when supported. Turn off if a phone driver shows glitches.");
 			}
@@ -229,6 +234,8 @@ public final class FarViewScreen extends Screen {
 		to.waterOpacity = from.waterOpacity;
 		to.lodDistanceChunks = from.lodDistanceChunks;
 		to.detailDistance = from.detailDistance;
+		to.adaptiveQuality = from.adaptiveQuality;
+		to.targetFps = from.targetFps;
 		to.generator = from.generator;
 		to.fakeTrees = from.fakeTrees;
 		to.caveCulling = from.caveCulling;

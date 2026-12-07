@@ -24,6 +24,10 @@ public final class FarViewConfig {
 	public int detailDistance = -1;
 	/** Generate LODs for terrain you have not visited yet (singleplayer only). */
 	public boolean generator = true;
+	/** Lower LOD detail automatically when the frame rate drops below the target. */
+	public boolean adaptiveQuality = true;
+	/** Frame rate the adaptive quality aims for. */
+	public int targetFps = 60;
 	/** Leave fences, bamboo, panes, ladders and other thin blocks out of LODs. */
 	public boolean skipThinBlocks = true;
 	/** Seeds for multiplayer servers (key = server address), set with /farview seed. Lets LODs generate without a server. */
@@ -89,6 +93,8 @@ public final class FarViewConfig {
 	public transient int rMinLevel;
 	public transient int rThrottleMs;
 	public transient GenDetail rGenDetail;
+	/** Most LOD quads worth drawing per frame on this device; adaptive quality lowers detail above it. */
+	public transient long rQuadBudget;
 	public transient Quality rQuality;
 	public transient float rTextureStrength;
 	public transient float rShading;
@@ -97,11 +103,11 @@ public final class FarViewConfig {
 
 	/** Visual presets. AUTO uses the device profile. */
 	public enum Quality {
-		AUTO("Auto (device)", 0, 0, null, null, 1, -1, -1, 1),
-		LOW("Low", 64, 112, VerticalQuality.LOW, Dropoff.LOW, 2, 0, 0, 0),
-		MEDIUM("Medium", 128, 256, VerticalQuality.MEDIUM, Dropoff.HIGH, 1, 100, 80, 2),
-		HIGH("High", 256, 416, VerticalQuality.HIGH, Dropoff.HIGH, 1, 100, 100, 2),
-		EXTREME("Extreme", 512, 640, VerticalQuality.EXTREME, Dropoff.EXTREME, 1, 100, 100, 2);
+		AUTO("Auto (device)", 0, 0, null, null, 1, -1, -1, 2),
+		LOW("Low", 64, 112, VerticalQuality.LOW, Dropoff.LOW, 2, 0, 0, 1),
+		MEDIUM("Medium", 128, 256, VerticalQuality.MEDIUM, Dropoff.HIGH, 1, 100, 80, 3),
+		HIGH("High", 256, 416, VerticalQuality.HIGH, Dropoff.HIGH, 1, 100, 100, 3),
+		EXTREME("Extreme", 512, 640, VerticalQuality.EXTREME, Dropoff.EXTREME, 1, 100, 100, 4);
 
 		public final String label;
 		final int chunks, detail, hres, texture, shading, gen;
@@ -154,9 +160,9 @@ public final class FarViewConfig {
 		}
 	}
 
-	/** How closely generated (unexplored) terrain is sampled. */
+	/** How closely generated (unexplored) terrain is sampled, from Lowest to 5090. */
 	public enum GenDetail {
-		FAST("Fast"), BALANCED("Balanced"), FINE("Fine");
+		LOWEST("Lowest"), LOW("Low"), MEDIUM("Medium"), HIGH("High"), RTX_5090("5090");
 
 		public final String label;
 
@@ -165,14 +171,22 @@ public final class FarViewConfig {
 		/** Sample spacing in columns for a LOD level (columns are 2^level blocks wide). */
 		public int step(int level) {
 			return switch (this) {
-				case FINE -> level <= 1 ? 1 : (level <= 3 ? 2 : 4);
-				case BALANCED -> level <= 3 ? 2 : 4;
-				case FAST -> level <= 1 ? 2 : 4;
+				case RTX_5090 -> level <= 1 ? 1 : (level <= 3 ? 2 : 4);
+				case HIGH -> level <= 3 ? 2 : 4;
+				case MEDIUM -> level <= 1 ? 2 : 4;
+				case LOW -> level <= 1 ? 4 : 8;
+				case LOWEST -> 8;
 			};
 		}
 
 		public static GenDetail parse(String s, GenDetail def) {
-			if (s != null) for (GenDetail d : values()) if (d.name().equalsIgnoreCase(s.trim())) return d;
+			if (s == null) return def;
+			String t = s.trim();
+			// Names from older versions.
+			if (t.equalsIgnoreCase("FAST")) return MEDIUM;
+			if (t.equalsIgnoreCase("BALANCED")) return HIGH;
+			if (t.equalsIgnoreCase("FINE") || t.equals("5090")) return RTX_5090;
+			for (GenDetail d : values()) if (d.name().equalsIgnoreCase(t)) return d;
 			return def;
 		}
 	}
@@ -271,7 +285,7 @@ public final class FarViewConfig {
 		VerticalQuality vq = segs >= 16 ? VerticalQuality.HIGH : VerticalQuality.MEDIUM;
 		Dropoff drop = Dropoff.MEDIUM;
 		int hres = 1;
-		int gen = step;
+		int gen = step + 1;
 		if (q != Quality.AUTO) {
 			gen = q.gen;
 			// Scale the memory cap with the reach the preset asks for (area grows with distance, but coarser
@@ -302,6 +316,12 @@ public final class FarViewConfig {
 		rMaxGpuBytes = (long) Math.max(16, maxGpuMemoryMb > 0 ? maxGpuMemoryMb : maxMb) * 1024L * 1024L;
 		rInitialGpuBytes = Math.min(rMaxGpuBytes, (long) initMb * 1024L * 1024L);
 		rThrottleMs = throttleFrameMs >= 0 ? throttleFrameMs : throttle;
-		rGenDetail = GenDetail.parse(generationDetail, GenDetail.values()[Math.clamp(gen, 0, 2)]);
+		rQuadBudget = switch (dev.kind) {
+			case SNAPDRAGON_8_ELITE -> 900_000L;
+			case MOBILE_HIGH -> 600_000L;
+			case MOBILE -> 350_000L;
+			default -> 4_000_000L;
+		};
+		rGenDetail = GenDetail.parse(generationDetail, GenDetail.values()[Math.clamp(gen, 0, 4)]);
 	}
 }

@@ -70,7 +70,7 @@ public final class SodiumConfig implements ConfigEntryPoint {
 					() -> cfg().lodDistanceChunks > 0 ? cfg().lodDistanceChunks : cfg().rLodDistanceBlocks / 16,
 					v -> cfg().lodDistanceChunks = v, v -> Component.literal(v + " chunks"), OptionImpact.HIGH),
 				enumOpt("lodquality", "LOD Quality", "How accurately unvisited terrain is generated. Fine reads the "
-					+ "world generator for every block near you.", GenDetail.class, GenDetail.BALANCED, () -> cfg().rGenDetail,
+					+ "world generator for every block near you.", GenDetail.class, GenDetail.HIGH, () -> cfg().rGenDetail,
 					v -> cfg().generationDetail = v.name(), v -> v.label, OptionImpact.MEDIUM)),
 			group(
 				boolOpt("autogen", "Auto-Generate LODs", "On: unexplored terrain is generated as you move. Off: only saved LODs "
@@ -80,9 +80,10 @@ public final class SodiumConfig implements ConfigEntryPoint {
 				enumOpt("dropoff", "Detail Drop-off", "How quickly detail falls off with distance. Higher keeps fine "
 					+ "detail further away.", Dropoff.class, Dropoff.MEDIUM, () -> cfg().rDropoff,
 					v -> cfg().dropoff = v.name(), v -> v.label, OptionImpact.HIGH),
-				intOpt("detail", "Full Detail Distance", "Distance out to which full-resolution LODs are kept, in blocks.",
-					64, 2048, 16, 224, () -> cfg().rDetailDistance, v -> cfg().detailDistance = v,
-					v -> Component.literal(v + " blocks"), OptionImpact.HIGH),
+				intOpt("detail", "Detail Distance", "LODs within this many chunks get the best detail allowed; past it detail drops "
+					+ "step by step. Adaptive Quality protects FPS.", 4, 128, 2, 18,
+					() -> cfg().rDetailDistance / 16, v -> cfg().detailDistance = v * 16,
+					v -> Component.literal(v + " chunks"), OptionImpact.HIGH),
 				enumOpt("hres", "Max Horizontal Resolution", "Finest LOD block size. 1 block is sharpest and the "
 					+ "most expensive.", Res.class, Res.ONE, () -> res(cfg().rMinLevel),
 					v -> cfg().horizontalResolution = v.blocks, v -> v.label, OptionImpact.HIGH),
@@ -132,6 +133,10 @@ public final class SodiumConfig implements ConfigEntryPoint {
 				intOpt("throttle", "Pause Work Above", "Background work pauses while frames take longer than this. 0 = never.",
 					0, 60, 1, 0, () -> cfg().rThrottleMs, v -> cfg().throttleFrameMs = v,
 					v -> v == 0 ? Component.literal("Never") : Component.literal(v + " ms"), null),
+				boolOpt("adaptive", "Adaptive Quality", "Lowers LOD detail automatically when FPS drops below the target.", true,
+					() -> cfg().adaptiveQuality, v -> cfg().adaptiveQuality = v),
+				intOpt("fps", "Target FPS", "Frame rate Adaptive Quality aims for.", 20, 240, 5, 60,
+					() -> cfg().targetFps, v -> cfg().targetFps = v, v -> Component.literal(v + " fps"), null),
 				boolOpt("indirect", "GPU Multi-draw", "Draws all LODs in a few GPU calls when supported. Turn off if a "
 					+ "phone driver shows glitches.", true, () -> cfg().allowIndirectDraw, v -> cfg().allowIndirectDraw = v))));
 	}

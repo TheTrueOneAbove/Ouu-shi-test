@@ -64,7 +64,8 @@ void main() {
     float mat = vColor.a;
     int face = int(vInfo.y);
     vec2 t = vTex.xy;
-    vec2 fw = fwidth(t);
+    vec2 gx = dFdx(t), gy = dFdy(t);
+    vec2 fw = abs(gx) + abs(gy);
     float px = max(fw.x, fw.y); // blocks per pixel
     vec3 rgb;
     float alpha = LodStyle.y;
@@ -79,14 +80,19 @@ void main() {
         vec2 size = vSprite.zw - vSprite.xy;
         vec2 uv = vSprite.xy + clamp(st, vec2(0.002), vec2(0.998)) * size;
         // Gradients from the continuous position (not the wrapped one), so mipmaps work without seams.
-        vec4 tx = textureGrad(Sampler0, uv, dFdx(t) * size, dFdy(t) * size);
-        vec3 c = tx.rgb * vTint.rgb;
-        // Leaves: see-through texels show the dark inside of the canopy, like "fast" leaves.
-        if (mat == 2.0 && tx.a < 0.5) c = vFar.rgb * 0.55;
         // Once a block is only a few pixels big, fade to its average colour: no shimmer, no moire.
         float fade = smoothstep(LodParams.z, LodParams.z * 3.0, px);
-        rgb = mix(c, vFar.rgb, max(fade, 1.0 - clamp(LodStyle.x, 0.0, 1.0)));
-        if (mat == 1.0) alpha = mix(clamp(tx.a * LodStyle.y / max(LodStyle.w, 0.05), 0.0, 1.0), LodStyle.y, fade);
+        if (fade >= 1.0 || LodStyle.x <= 0.0) {
+            // Far away (most pixels on screen): skip the texture fetch entirely.
+            rgb = vFar.rgb;
+        } else {
+            vec4 tx = textureGrad(Sampler0, uv, gx * size, gy * size);
+            vec3 c = tx.rgb * vTint.rgb;
+            // Leaves: see-through texels show the dark inside of the canopy, like "fast" leaves.
+            if (mat == 2.0 && tx.a < 0.5) c = vFar.rgb * 0.55;
+            rgb = mix(c, vFar.rgb, max(fade, 1.0 - clamp(LodStyle.x, 0.0, 1.0)));
+            if (mat == 1.0) alpha = mix(clamp(tx.a * LodStyle.y / max(LodStyle.w, 0.05), 0.0, 1.0), LodStyle.y, fade);
+        }
     } else {
         rgb = vColor.rgb;
         // ---- No texture known (modded block): procedural per-block tone instead ----
