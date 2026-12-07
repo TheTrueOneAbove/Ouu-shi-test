@@ -38,6 +38,8 @@ public final class FarView {
 		// Resolve now from the CPU-side profile; refined once the GPU is known (first rendered frame).
 		config.resolve(DeviceProfile.get());
 		dev.farview.color.BlockColors.skipThin = config.skipThinBlocks;
+		dev.farview.color.BlockColors.glowEmitters = config.lodLighting;
+		dev.farview.ingest.ChunkSnapshot.captureLight = config.lodLighting;
 		LOG.info("FarView starting on {}", DeviceProfile.get());
 	}
 
@@ -289,6 +291,11 @@ public final class FarView {
 
 	public static void reloadConfig() {
 		FarViewConfig fresh = FarViewConfig.load();
+		dev.farview.ingest.ChunkSnapshot.captureLight = fresh.lodLighting;
+		if (dev.farview.color.BlockColors.glowEmitters != fresh.lodLighting) {
+			dev.farview.color.BlockColors.glowEmitters = fresh.lodLighting;
+			dev.farview.color.BlockColors.invalidate();
+		}
 		if (dev.farview.color.BlockColors.skipThin != fresh.skipThinBlocks) {
 			dev.farview.color.BlockColors.skipThin = fresh.skipThinBlocks;
 			dev.farview.color.BlockColors.invalidate();

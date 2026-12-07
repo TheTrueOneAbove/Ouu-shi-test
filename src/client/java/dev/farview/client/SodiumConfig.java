@@ -108,6 +108,9 @@ public final class SodiumConfig implements ConfigEntryPoint {
 					() -> cfg().zoomDetail, v -> cfg().zoomDetail = v))));
 		m.addPage(page("Generation",
 			group(
+				boolOpt("lighting", "LOD Lighting", "LODs react to light: torches, lanterns, lava and glowstone glow in the "
+					+ "distance and the light they cast shows on far terrain (needs the chunk to have been loaded once). "
+					+ "Works with Scalable Lux and Starlight.", true, () -> cfg().lodLighting, v -> cfg().lodLighting = v),
 				boolOpt("thin", "Skip Thin Blocks", "Leaves fences, bamboo, panes, ladders, doors and similar blocks out of "
 					+ "LODs; they only show as real blocks up close.", true, () -> cfg().skipThinBlocks, v -> cfg().skipThinBlocks = v),
 				boolOpt("autoseed", "Fetch Server Seed", "On servers, asks the server for its seed with /seed (once) so LODs can "

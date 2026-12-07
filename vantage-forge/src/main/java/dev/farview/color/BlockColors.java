@@ -98,7 +98,7 @@ public final class BlockColors {
 			try {
 				emission[id] = (byte) Math.min(15, state.getLightEmission());
 				info[id] = classify(mc, state, blockColors, random, spriteAvg);
-				if (renderable(info[id])) tex[id] = (short) (material(info[id]) == Seg.MAT_WATER ? waterApp : appearanceOf(state.getBlock()));
+				if (renderable(info[id]) && !isGlowEmitter(state, state.getBlock())) tex[id] = (short) (material(info[id]) == Seg.MAT_WATER ? waterApp : appearanceOf(state.getBlock()));
 			} catch (Throwable t) {
 				info[id] = 0;
 			}
@@ -140,6 +140,14 @@ public final class BlockColors {
 		builtFor = null;
 	}
 
+	/** Show thin light sources (torches, lanterns...) as glowing blocks. */
+	public static volatile boolean glowEmitters = true;
+
+	/** A thin block that gives off real light and so should still show up from far away. */
+	public static boolean isGlowEmitter(BlockState state, Block block) {
+		return glowEmitters && skipThin && state.getLightEmission() >= 7 && isThin(state, block);
+	}
+
 	/** Blocks that look wrong as a solid LOD cube: thin, perforated or tiny. */
 	public static boolean isThin(BlockState state, Block block) {
 		return state.is(BlockTags.FENCES) || state.is(BlockTags.FENCE_GATES) || state.is(BlockTags.WALLS)
@@ -169,7 +177,7 @@ public final class BlockColors {
 
 	/** Changes whenever the block registry (and therefore appearance ids) changes. */
 	public static long paletteHash() {
-		long h = 1125899906842597L + (skipThin ? 7 : 0);
+		long h = 1125899906842597L + (skipThin ? 7 : 0) + (glowEmitters ? 13 : 0);
 		for (Block b : net.minecraft.core.registries.BuiltInRegistries.BLOCK) {
 			h = h * 31 + net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(b).toString().hashCode();
 		}
@@ -234,7 +242,14 @@ public final class BlockColors {
 		FluidState fluid = state.getFluidState();
 		Block block = state.getBlock();
 		boolean thin = skipThin && isThin(state, block);
-		if (thin && !fluid.is(FluidTags.WATER)) return 0;
+		if (thin && !fluid.is(FluidTags.WATER)) {
+			// Torches, lanterns, campfires, candles...: drawn as a small glowing block so they stay visible from afar.
+			if (isGlowEmitter(state, block)) {
+				String path = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(block).getPath();
+				return (path.contains("soul") ? 0x5FE0F0 : 0xFFB84A) | (TINT_NONE << 24) | (Seg.MAT_SOLID << 27) | RENDERABLE;
+			}
+			return 0;
+		}
 
 		int material;
 		boolean renderable;

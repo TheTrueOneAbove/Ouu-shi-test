@@ -29,6 +29,7 @@ flat in ivec2 vBase;
 flat in vec4 vSprite;
 flat in vec4 vTint;
 flat in vec4 vFar;
+flat in float vGlow;
 
 out vec4 fragColor;
 
@@ -94,6 +95,8 @@ void main() {
         }
     }
     rgb *= vFar.a;
+    // Block light (torches, lava, glowstone...) is warm and shows through the dark, like in the real world.
+    rgb *= mix(vec3(1.0), vec3(1.3, 1.05, 0.72), vGlow);
 
     // ---- Shading: soft contact shadow along the bottom block of a wall ----
     if (LodStyle.z > 0.0 && face >= 2 && mat != 1.0) {

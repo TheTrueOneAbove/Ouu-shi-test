@@ -1,6 +1,9 @@
 package dev.farview.ingest;
 
 import net.minecraft.core.Holder;
+import net.minecraft.core.SectionPos;
+import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.chunk.DataLayer;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -18,6 +21,11 @@ public final class ChunkSnapshot {
 	/** Null entries are all-air sections. */
 	public final PalettedContainer<BlockState>[] blocks;
 	public final PalettedContainerRO<Holder<Biome>>[] biomes;
+	/** Block light per section, copied from the light engine (null = unknown / dark). Works with any light engine
+	 *  that answers the vanilla light-layer interface, including ScalableLux and Starlight. */
+	public final DataLayer[] blockLight;
+	/** Capture block light from the level's light engine (config: LOD lighting). */
+	public static volatile boolean captureLight = true;
 
 	@SuppressWarnings("unchecked")
 	private ChunkSnapshot(int cx, int cz, int minSectionY, int n) {
@@ -26,12 +34,17 @@ public final class ChunkSnapshot {
 		this.minSectionY = minSectionY;
 		this.blocks = new PalettedContainer[n];
 		this.biomes = new PalettedContainerRO[n];
+		this.blockLight = new DataLayer[n];
 	}
 
 	public static ChunkSnapshot of(LevelChunk chunk) {
 		LevelChunkSection[] sections = chunk.getSections();
 		ChunkSnapshot s = new ChunkSnapshot(chunk.getPos().x, chunk.getPos().z, chunk.getMinSection(), sections.length);
 		boolean any = false;
+		net.minecraft.world.level.lighting.LayerLightEventListener lights = null;
+		if (captureLight) {
+			try { lights = chunk.getLevel().getLightEngine().getLayerListener(LightLayer.BLOCK); } catch (Throwable ignored) {}
+		}
 		for (int i = 0; i < sections.length; i++) {
 			LevelChunkSection sec = sections[i];
 			if (sec == null) continue;
@@ -39,9 +52,23 @@ public final class ChunkSnapshot {
 			s.biomes[i] = bio instanceof PalettedContainer<Holder<Biome>> pc ? pc.copy() : bio;
 			if (sec.hasOnlyAir()) continue;
 			s.blocks[i] = sec.getStates().copy();
+			if (lights != null) {
+				try {
+					DataLayer dl = lights.getDataLayerData(SectionPos.of(s.chunkX, s.minSectionY + i, s.chunkZ));
+					if (dl != null && !dl.isEmpty()) s.blockLight[i] = dl.copy();
+				} catch (Throwable ignored) {}
+			}
 			any = true;
 		}
 		return any ? s : null;
+	}
+
+	/** Block light (0-15) at a position inside this chunk. */
+	public int blockLightAt(int x, int y, int z) {
+		int si = (y >> 4) - minSectionY;
+		if (si < 0 || si >= blockLight.length) return 0;
+		DataLayer d = blockLight[si];
+		return d == null ? 0 : d.get(x, y & 15, z);
 	}
 
 	public int minY() {
