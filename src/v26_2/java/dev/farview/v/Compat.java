@@ -19,4 +19,14 @@ public final class Compat {
 		Climate.Sampler sampler = random.sampler();
 		return (x, y, z) -> source.getNoiseBiome(x, y, z, sampler);
 	}
+
+	public static net.minecraft.core.HolderLookup.Provider builtinRegistries() {
+		return net.minecraft.data.registries.VanillaRegistries.createLookup();
+	}
+
+	@SuppressWarnings({"rawtypes", "unchecked"})
+	public static RandomState randomState(net.minecraft.world.level.levelgen.NoiseGeneratorSettings settings,
+			net.minecraft.core.HolderGetter reg, long seed) {
+		return RandomState.create(settings, reg, seed);
+	}
 }

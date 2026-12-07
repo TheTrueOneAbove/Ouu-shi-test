@@ -11,7 +11,6 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
 import net.minecraft.core.registries.Registries;
-import net.minecraft.data.registries.VanillaRegistries;
 import net.minecraft.world.level.LevelHeightAccessor;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSource;
 import net.minecraft.world.level.biome.MultiNoiseBiomeSourceParameterList;
@@ -84,13 +83,13 @@ public final class FastGenerator {
 		try {
 			boolean nether = dim == Level.NETHER;
 			if (!nether && dim != Level.OVERWORLD) return null;
-			HolderLookup.Provider reg = VanillaRegistries.createWorldLookup();
+			HolderLookup.Provider reg = Compat.builtinRegistries();
 			Holder<NoiseGeneratorSettings> settings = reg.lookupOrThrow(Registries.NOISE_SETTINGS)
 				.getOrThrow(nether ? NoiseGeneratorSettings.NETHER : NoiseGeneratorSettings.OVERWORLD);
 			Holder<MultiNoiseBiomeSourceParameterList> preset = reg.lookupOrThrow(Registries.MULTI_NOISE_BIOME_SOURCE_PARAMETER_LIST)
 				.getOrThrow(nether ? MultiNoiseBiomeSourceParameterLists.NETHER : MultiNoiseBiomeSourceParameterLists.OVERWORLD);
 			NoiseBasedChunkGenerator gen = new NoiseBasedChunkGenerator(MultiNoiseBiomeSource.createFromPreset(preset), settings);
-			RandomState rs = RandomState.create(reg.lookupOrThrow(Registries.NOISE), seed, settings.value());
+			RandomState rs = Compat.randomState(settings.value(), reg.lookupOrThrow(Registries.NOISE), seed);
 			FastGenerator fg = new FastGenerator(LevelHeightAccessor.create(minY, height), gen, rs, nether, seed);
 			fg.useTags = false;
 			return fg;
