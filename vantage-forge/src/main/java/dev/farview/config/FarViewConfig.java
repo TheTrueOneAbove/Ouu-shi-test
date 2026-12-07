@@ -132,11 +132,11 @@ public final class FarViewConfig {
 	 */
 	public enum GenDetail {
 		//        label    chunks detail hres vertical                  dropoff           tex shade quadMul
-		LOWEST("Lowest",     48,   96, 4, VerticalQuality.LOW,      Dropoff.LOWEST,    0,   0, 0.5),
-		LOW("Low",           96,  176, 2, VerticalQuality.LOW,      Dropoff.LOW,      60,  50, 0.75),
-		MEDIUM("Medium",    160,  288, 1, VerticalQuality.MEDIUM,   Dropoff.MEDIUM,  100,  80, 1.0),
-		HIGH("High",        256,  448, 1, VerticalQuality.HIGH,     Dropoff.HIGH,    100, 100, 1.6),
-		RTX_5090("5090",    512,  960, 1, VerticalQuality.EXTREME,  Dropoff.EXTREME, 100, 100, 3.2);
+		LOWEST("Lowest",     48,  112, 4, VerticalQuality.LOW,      Dropoff.LOWEST,    0,   0, 0.5),
+		LOW("Low",           96,  224, 2, VerticalQuality.LOW,      Dropoff.LOW,      60,  50, 0.75),
+		MEDIUM("Medium",    160,  384, 1, VerticalQuality.MEDIUM,   Dropoff.MEDIUM,  100,  80, 1.0),
+		HIGH("High",        256,  640, 1, VerticalQuality.HIGH,     Dropoff.HIGH,    100, 100, 1.6),
+		RTX_5090("5090",    512, 1280, 1, VerticalQuality.EXTREME,  Dropoff.EXTREME, 100, 100, 3.2);
 
 		public final String label;
 		final int chunks, detail, hres, texture, shading;
@@ -266,19 +266,19 @@ public final class FarViewConfig {
 				// 2 prime Oryon cores + 6 performance cores. Keep the prime cores free for the render and
 				// server threads; 3 workers at low priority keeps sustained clocks without thermal throttling.
 				workers = 3; uploadKb = 2048; maxMb = 384; initMb = 128; throttle = 24;
-				capChunks = 256; capDetail = 640; quadBase = 450_000L; def = GenDetail.MEDIUM;
+				capChunks = 256; capDetail = 768; quadBase = 450_000L; def = GenDetail.MEDIUM;
 			}
 			case MOBILE_HIGH -> {
 				workers = 3; uploadKb = 1024; maxMb = 256; initMb = 32; throttle = 26;
-				capChunks = 160; capDetail = 320; quadBase = 350_000L; def = GenDetail.LOW;
+				capChunks = 160; capDetail = 384; quadBase = 350_000L; def = GenDetail.LOW;
 			}
 			case MOBILE -> {
 				workers = 2; uploadKb = 512; maxMb = 128; initMb = 16; throttle = 30;
-				capChunks = 96; capDetail = 176; quadBase = 220_000L; def = GenDetail.LOWEST;
+				capChunks = 96; capDetail = 224; quadBase = 220_000L; def = GenDetail.LOWEST;
 			}
 			default -> {
 				workers = Math.max(2, Math.min(8, dev.cpuCores / 2)); uploadKb = 8192; maxMb = 1536; initMb = 96; throttle = 0;
-				capChunks = 512; capDetail = 1024; quadBase = 2_500_000L; def = GenDetail.HIGH;
+				capChunks = 512; capDetail = 1536; quadBase = 2_500_000L; def = GenDetail.HIGH;
 			}
 		}
 		GenDetail g = rGenDetail = GenDetail.parse(generationDetail, def);

@@ -58,11 +58,11 @@ One setting, **LOD Quality**, picks how much detail LODs get. Every step is stri
 
 | LOD Quality | LOD distance | Full-detail radius | Vertical quality | Drop-off | Finest block | Terrain sampling | Triangle budget |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Lowest | 48 chunks | 96 blocks | Low | Lowest | 4 | every 8 blocks | x0.5 |
-| Low | 96 chunks | 176 blocks | Low | Low | 2 | every 4 blocks near | x0.75 |
-| Medium (balanced view and FPS) | 160 chunks | 288 blocks | Medium | Medium | 1 | every 2 blocks near | x1 |
-| High (really good viewing) | 256 chunks | 448 blocks | High | High | 1 | 1-2 blocks | x1.6 |
-| 5090 (very strong PCs) | 512 chunks | 960 blocks | Extreme | Extreme | 1 | every block out to 4-block columns | x3.2 |
+| Lowest | 48 chunks | 112 blocks | Low | Lowest | 4 | every 8 blocks | x0.5 |
+| Low | 96 chunks | 224 blocks | Low | Low | 2 | every 4 blocks near | x0.75 |
+| Medium (balanced view and FPS) | 160 chunks | 384 blocks | Medium | Medium | 1 | every 2 blocks near | x1 |
+| High (really good viewing) | 256 chunks | 640 blocks | High | High | 1 | 1-2 blocks | x1.6 |
+| 5090 (very strong PCs) | 512 chunks | 1280 blocks | Extreme | Extreme | 1 | every block out to 4-block columns | x3.2 |
 
 Phones and weaker devices cap the reach and detail of each level so a high setting cannot melt them; the default
 is Medium on Snapdragon 8 Elite, Low / Lowest on weaker phones and High on PC. Changing an individual setting

@@ -76,7 +76,7 @@ public final class EmbeddiumPage {
 		groups.add(group(
 			enumOpt("Detail Drop-off", "How quickly detail falls off with distance.", Dropoff.class, () -> cfg().rDropoff,
 				v -> cfg().dropoff = v.name(), v -> v.label, OptionImpact.HIGH),
-			intOpt("Detail Distance", "LODs within this many chunks get the best detail allowed; past it detail drops step by step.", 4, 128, 2,
+			intOpt("Detail Distance", "LODs within this many chunks get the best detail allowed; past it detail drops step by step.", 4, 256, 2,
 				() -> cfg().rDetailDistance / 16, v -> cfg().detailDistance = v * 16, v -> Component.literal(v + " chunks"), OptionImpact.HIGH),
 			enumOpt("Max Horizontal Resolution", "Finest LOD block size. 1 block is sharpest and the most expensive.", Res.class,
 				() -> res(cfg().rMinLevel), v -> cfg().horizontalResolution = v.blocks, v -> v.label, OptionImpact.HIGH),
