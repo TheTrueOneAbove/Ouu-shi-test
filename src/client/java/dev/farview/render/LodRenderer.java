@@ -96,7 +96,9 @@ public final class LodRenderer {
 		draw.clear();
 		drawClip.clear();
 		int top = 0;
-		while (top < NodeKey.MAX_LEVEL && ((long) detail << top) < lodRadius) top++;
+		growth = cfg.rDropoff.growth;
+		minLevel = cfg.rMinLevel;
+		while (top < NodeKey.MAX_LEVEL && splitDistance(top + 1, detail) < lodRadius) top++;
 		int span = NodeKey.span(top);
 		int x0 = (int) Math.floor((camX - lodRadius) / span), x1 = (int) Math.floor((camX + lodRadius) / span);
 		int z0 = (int) Math.floor((camZ - lodRadius) / span), z1 = (int) Math.floor((camZ + lodRadius) / span);
@@ -108,7 +110,7 @@ public final class LodRenderer {
 
 		uploadMeshes(world, cfg);
 		buildCommands(world, camera, level, lodRadius);
-		world.maintain(lodRadius, detail);
+		world.maintain(lodRadius, detail, growth);
 		active = batchCount > 0;
 	}
 
@@ -176,6 +178,14 @@ public final class LodRenderer {
 		return horizDist(level, x, z) > lodRadius || (clipRadius > 0 && farthestCorner(level, x, z) < clipRadius);
 	}
 
+	private double growth = 2.0;
+	private int minLevel;
+
+	/** Nodes of this level split into finer children closer than this (blocks). Set by the detail drop-off. */
+	private double splitDistance(int level, int detail) {
+		return detail * Math.pow(growth, level - 1);
+	}
+
 	private void select(LodWorld world, int level, int x, int z, int lodRadius, int detail) {
 		if (covered(level, x, z, lodRadius)) return;
 		double dist = horizDist(level, x, z);
@@ -183,7 +193,11 @@ public final class LodRenderer {
 		LodNode n = world.node(key);
 		double prio = dist / NodeKey.span(level);
 
-		boolean split = level > 0 && dist < ((double) detail * (1 << (level - 1)));
+		// Hysteresis: once split, a node only merges back 15% further out, so walking along the boundary does
+		// not make terrain pop back and forth between two detail levels every few steps.
+		double limit = splitDistance(level, detail) * (n.wasSplit ? 1.15 : 1.0);
+		boolean split = level > minLevel && dist < limit;
+		n.wasSplit = split;
 		if (split) {
 			boolean ready = true;
 			for (int i = 0; i < 4; i++) {
@@ -532,16 +546,28 @@ public final class LodRenderer {
 		uniforms.putFloat(base + 92, 1.0002f);
 		FarViewConfig cfg = FarView.config();
 		uniforms.putFloat(base + 96, cfg.rTextureStrength);
-		uniforms.putFloat(base + 100, cfg.rWaterOpacity);
+		uniforms.putFloat(base + 100, cfg.waterAlpha());
 		uniforms.putFloat(base + 104, cfg.rShading);
 		uniforms.putFloat(base + 108, 0.0f);
 	}
 
 	/** Called from the version hook inside (or right after) the opaque terrain pass. */
+	/** Opaque terrain phase: opaque LODs, plus water unless it goes in the translucent phase. */
 	public void draw(Object pass) {
 		if (!active || batchCount == 0) return;
-		backend.draw(pass, batches, batchCount, cmdArray);
+		boolean split = backend.waterInTranslucentPhase();
+		waterPending = split;
+		backend.draw(pass, batches, batchCount, cmdArray, split ? RenderBackend.PHASE_OPAQUE : RenderBackend.PHASE_ALL);
 	}
+
+	/** Translucent terrain phase: see-through LOD water, drawn before (behind) the real water. */
+	public void drawWater(Object pass) {
+		if (!active || batchCount == 0 || !waterPending) return;
+		waterPending = false;
+		backend.draw(pass, batches, batchCount, cmdArray, RenderBackend.PHASE_WATER);
+	}
+
+	private boolean waterPending;
 
 	public void reset() {
 		for (LodNode n : new ArrayList<>(onGpu)) {

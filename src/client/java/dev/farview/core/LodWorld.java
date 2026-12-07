@@ -106,7 +106,7 @@ public final class LodWorld {
 			try {
 				NodeData before = n.data;
 				NodeData.Builder b = generator.generate(n.level, n.x, n.z, before, table, cfg.fakeTrees,
-					Columns.maxSegments(n.level, cfg.rMaxSegments), cfg.rGenSamplesStep);
+					Columns.stored(n.level), cfg.rGenSamplesStep);
 				synchronized (n) {
 					// Ingestion may have landed while we were generating: never overwrite real columns.
 					NodeData cur = n.data;
@@ -167,7 +167,7 @@ public final class LodWorld {
 		BlockColors.Table table = BlockColors.table();
 		if (table == null) return;
 		FarViewConfig cfg = FarView.config();
-		long[][] cols = ChunkIngestor.voxelize(snap, table, cfg.caveCulling, Columns.maxSegments(0, cfg.rMaxSegments));
+		long[][] cols = ChunkIngestor.voxelize(snap, table, cfg.caveCulling, Columns.stored(0));
 
 		LodNode n = node(NodeKey.of(0, snap.chunkX >> 1, snap.chunkZ >> 1));
 		ensureLoaded(n);
@@ -193,7 +193,7 @@ public final class LodWorld {
 			ensureLoaded(parent);
 			NodeData cd = child.data;
 			int qx = (child.x & 1) << 4, qz = (child.z & 1) << 4;
-			int maxSegs = Columns.maxSegments(lvl, cfg.rMaxSegments);
+			int maxSegs = Columns.stored(lvl);
 			boolean changed = false;
 			synchronized (parent) {
 				NodeData pd = parent.data;
@@ -264,11 +264,15 @@ public final class LodWorld {
 		NodeData d = n.data;
 		if (d == null) return;
 		int version = n.version.get();
+		// Vertical quality is applied here, at mesh time, on the full-detail stored data.
+		int segs = FarView.config().rVertical.segments(n.level);
+		d = d.limited(segs);
 		NodeData[] nb = new NodeData[4];
 		int[][] dirs = {{0, -1}, {0, 1}, {-1, 0}, {1, 0}};
 		for (int i = 0; i < 4; i++) {
 			LodNode o = nodes.get(NodeKey.neighbor(n.key, dirs[i][0], dirs[i][1]));
-			nb[i] = o == null ? null : o.data;
+			NodeData od = o == null ? null : o.data;
+			nb[i] = od == null ? null : od.limited(segs);
 		}
 		int oid = originId;
 		Mesh m = LodMesher.build(d, nb, n.level, n.x, n.z, originX, originZ, worldMinY, version, oid);
@@ -299,7 +303,7 @@ public final class LodWorld {
 	// ------------------------------------------------------------------------------------------------
 
 	/** Periodic: save dirty nodes, unload far ones. Called from the client thread. */
-	public void maintain(int lodRadius, int detailDistance) {
+	public void maintain(int lodRadius, int detailDistance, double growth) {
 		long now = System.currentTimeMillis();
 		if (now - lastMaintenance < 2000) return;
 		lastMaintenance = now;
@@ -314,7 +318,7 @@ public final class LodWorld {
 			double dx = Math.max(0, Math.abs(n.minBlockX() + half - camX) - half);
 			double dz = Math.max(0, Math.abs(n.minBlockZ() + half - camZ) - half);
 			double dist = Math.sqrt(dx * dx + dz * dz);
-			double keep = Math.min(lodRadius + 512.0, (double) detailDistance * (2 << n.level)) + n.span() * 2.0;
+			double keep = Math.min(lodRadius + 512.0, detailDistance * 2.0 * Math.pow(growth, n.level)) + n.span() * 2.0;
 			if (dist > keep && now - n.lastTouched > 10_000 && n.state.get() != LodNode.LOADING && !n.meshQueued.get()) {
 				drop.add(n);
 			}

@@ -33,6 +33,8 @@ public final class LodNode {
 	public int minY, maxY;
 	public boolean meshEmpty;
 	public long lastDrawnFrame;
+	/** Render thread: split into children last frame (for split/merge hysteresis). */
+	public boolean wasSplit;
 
 	public LodNode(long key) {
 		this.key = key;

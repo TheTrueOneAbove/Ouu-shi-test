@@ -143,7 +143,9 @@ public final class FastGenerator {
 			if (tree != 0) out[n++] = tree;
 		}
 		boolean lit = n == 0;
-		int sky = lit ? 15 : 12;
+		// Under water, sky light fades one level per block of depth, as in vanilla, so deep sea floors are
+		// dark and the water above them looks deep blue like the real ocean next to it.
+		int sky = underwater ? Math.max(0, 15 - (seaLevel - 1 - top)) : (lit ? 15 : 12);
 		if (capRgb != bodyRgb && top > minY) {
 			out[n++] = Seg.make(top, top, capRgb, sky, 0, Seg.MAT_SOLID, true);
 			out[n++] = Seg.make(top - 1, minY, bodyRgb, sky, 0, Seg.MAT_SOLID, false);

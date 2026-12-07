@@ -9,6 +9,16 @@ public final class Columns {
 	private static final ThreadLocal<long[]> SCRATCH = ThreadLocal.withInitial(() -> new long[256]);
 	private static final ThreadLocal<long[]> OUT = ThreadLocal.withInitial(() -> new long[256]);
 
+	/**
+	 * Layers stored per column. Storage always keeps full detail; the vertical quality setting is applied when
+	 * meshing (see {@link NodeData#limited}), so changing it takes effect without regenerating anything.
+	 */
+	public static final int STORE_SEGMENTS = 32;
+
+	public static int stored(int level) {
+		return maxSegments(level, STORE_SEGMENTS);
+	}
+
 	/** Max segments kept per column at a given level. Coarser levels keep fewer. */
 	public static int maxSegments(int level, int base) {
 		return Math.max(2, base - level * 2);

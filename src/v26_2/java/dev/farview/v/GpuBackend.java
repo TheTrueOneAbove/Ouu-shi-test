@@ -158,18 +158,28 @@ public final class GpuBackend implements RenderBackend {
 	}
 
 	@Override
-	public void draw(Object ignored, Batch[] batches, int batchCount, int[] cmds) {
+	public void draw(Object ignored, Batch[] batches, int batchCount, int[] cmds, int phase) {
 		if (arena == null || uniforms == null) return;
+		boolean any = false;
+		for (int b = 0; b < batchCount && !any; b++) any = RenderBackend.inPhase(batches[b], phase);
+		if (!any) return;
 		// 26.2 opens and closes a pass per terrain group, so LODs get their own pass on the same target,
-		// keeping the depth written by opaque terrain (no clears).
-		RenderTarget target = ChunkSectionLayerGroup.OPAQUE.outputTarget();
+		// keeping the depth written by terrain (no clears). Water goes to the translucent group's target
+		// (a separate one with Fabulous graphics), right before vanilla's translucent terrain.
+		RenderTarget target = (phase == PHASE_WATER ? ChunkSectionLayerGroup.TRANSLUCENT : ChunkSectionLayerGroup.OPAQUE).outputTarget();
+		if (target == null || target.getColorTextureView() == null) return;
 		try (RenderPass pass = device.createCommandEncoder().createRenderPass(() -> "FarView LODs",
 				target.getColorTextureView(), Optional.empty(), target.getDepthTextureView(), OptionalDouble.empty())) {
-			record(pass, batches, batchCount, cmds);
+			record(pass, batches, batchCount, cmds, phase);
 		}
 	}
 
-	private void record(RenderPass pass, Batch[] batches, int batchCount, int[] cmds) {
+	@Override
+	public boolean waterInTranslucentPhase() {
+		return true;
+	}
+
+	private void record(RenderPass pass, Batch[] batches, int batchCount, int[] cmds, int phase) {
 		boolean useIndirect = indirect && FarView.config().allowIndirectDraw && commands != null;
 		boolean baseInstance = features.nonZeroFirstInstance();
 		int stride = slotStride();
@@ -180,6 +190,7 @@ public final class GpuBackend implements RenderBackend {
 		GpuBufferSlice whole = arena.slice(0, arena.size());
 		for (int b = 0; b < batchCount; b++) {
 			Batch batch = batches[b];
+			if (!RenderBackend.inPhase(batch, phase)) continue;
 			pass.setPipeline(pipelineFor(batch));
 			pass.setUniform("FarViewFrame", uniforms.slice((long) batch.uniformSlot * stride, UNIFORM_BYTES));
 			if (useIndirect) {

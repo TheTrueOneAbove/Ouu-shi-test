@@ -34,4 +34,17 @@ public abstract class LevelRendererMixin {
 		original.call(chunks, group, pass, sampler, atlas, wireframe);
 		if (group == ChunkSectionLayerGroup.OPAQUE) FarView.drawInPass(pass);
 	}
+
+	/**
+	 * See-through LOD water goes in the translucent terrain phase, right before the real translucent
+	 * terrain (so real water blends over it). Shader packs need this: their water program only exists in
+	 * that phase.
+	 */
+	@WrapOperation(method = "executeClassicTransparency", at = @At(value = "INVOKE",
+		target = "Lnet/minecraft/client/renderer/chunk/ChunkSectionsToRender;renderGroup(Lnet/minecraft/client/renderer/chunk/ChunkSectionLayerGroup;Lcom/mojang/renderpearl/api/commands/RenderPass;Lcom/mojang/renderpearl/api/textures/GpuSampler;Lcom/mojang/renderpearl/api/textures/GpuTextureView;Z)V"))
+	private void farview$drawLodWater(ChunkSectionsToRender chunks, ChunkSectionLayerGroup group, RenderPass pass,
+									  GpuSampler sampler, GpuTextureView atlas, boolean wireframe, Operation<Void> original) {
+		if (group == ChunkSectionLayerGroup.TRANSLUCENT) FarView.drawWaterInPass(pass);
+		original.call(chunks, group, sampler, atlas, wireframe);
+	}
 }

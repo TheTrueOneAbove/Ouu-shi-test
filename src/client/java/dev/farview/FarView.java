@@ -100,6 +100,16 @@ public final class FarView {
 		}
 	}
 
+	public static void drawWaterInPass(Object pass) {
+		if (renderer == null || rendererFailed) return;
+		try {
+			renderer.drawWater(pass);
+		} catch (Throwable t) {
+			rendererFailed = true;
+			LOG.error("FarView water draw failed and has been disabled for this session", t);
+		}
+	}
+
 	// ------------------------------------------------------------------------------------------------
 	// World lifecycle
 	// ------------------------------------------------------------------------------------------------

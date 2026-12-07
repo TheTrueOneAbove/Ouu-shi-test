@@ -43,7 +43,20 @@ public interface RenderBackend {
 	 * Record draws. {@code pass} is the game's open render pass when the hook provides one (26.3), or null
 	 * when the backend must open its own (26.2).
 	 */
-	void draw(Object pass, Batch[] batches, int batchCount, int[] commands);
+	/** Draw phases: everything, only opaque batches, or only see-through water batches. */
+	int PHASE_ALL = 0, PHASE_OPAQUE = 1, PHASE_WATER = 2;
+
+	static boolean inPhase(Batch b, int phase) {
+		return phase == PHASE_ALL || (b.water == (phase == PHASE_WATER));
+	}
+
+	/**
+	 * True when see-through water must be drawn in the game's translucent terrain phase (shader packs only
+	 * accept water there), instead of right after the opaque LODs.
+	 */
+	default boolean waterInTranslucentPhase() { return false; }
+
+	void draw(Object pass, Batch[] batches, int batchCount, int[] commands, int phase);
 
 	void close();
 

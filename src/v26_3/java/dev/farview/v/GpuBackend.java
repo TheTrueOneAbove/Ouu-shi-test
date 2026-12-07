@@ -158,7 +158,7 @@ public final class GpuBackend implements RenderBackend {
 				// Keep the previous UV.
 			}
 			var cfg = FarView.config();
-			expander.waterAlpha = cfg.rTransparentWater ? Math.round(cfg.rWaterOpacity * 255) : 255;
+			expander.waterAlpha = cfg.rTransparentWater ? Math.round(cfg.waterAlpha() * 255) : 255;
 		}
 		boolean changed = want != irisMode;
 		irisMode = want;
@@ -188,29 +188,40 @@ public final class GpuBackend implements RenderBackend {
 		quadIndexType = auto.type();
 	}
 
-	private void drawShaderPack(RenderPass pass, Batch[] batches, int batchCount, int[] cmds) {
+	private void drawShaderPack(RenderPass pass, Batch[] batches, int batchCount, int[] cmds, int phase) {
 		if (quadIndices == null || quadIndexType == null) return;
 		Minecraft mc = Minecraft.getInstance();
 		pass.pushDebugGroup(() -> "FarView LODs (shader pack)");
-		RenderSystem.bindDefaultUniforms(pass);
-		pass.setUniform("Sampler0", mc.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).getTextureView(),
-			RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
-		pass.setUniform("Sampler2", mc.gameRenderer.lightmap(), RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
-		for (int b = 0; b < batchCount; b++) {
-			Batch batch = batches[b];
-			if (transforms[b] == null) continue;
-			pass.setPipeline(RenderSystem.getCompiledPipeline(batch.water ? IRIS_WATER : IRIS_SOLID));
-			pass.setUniform("DynamicTransforms", transforms[b]);
-			pass.setIndexBuffer(quadIndices, quadIndexType);
-			for (int c = batch.firstCommand, e = c + batch.commandCount; c < e; c++) {
-				long node = (long) cmds[c * 4] * Arena.ALIGN;
-				int n = cmds[c * 4 + 1];
-				long first = node + (long) cmds[c * 4 + 3] * QuadExpander.QUAD_BYTES;
-				pass.setVertexBuffer(0, arena.slice(first, (long) n * QuadExpander.QUAD_BYTES));
-				pass.drawIndexed(n * 6, 1, 0, 0, 0);
+		try {
+			RenderSystem.bindDefaultUniforms(pass);
+			pass.setUniform("Sampler0", mc.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).getTextureView(),
+				RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
+			pass.setUniform("Sampler2", mc.gameRenderer.lightmap(), RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
+			for (int b = 0; b < batchCount; b++) {
+				Batch batch = batches[b];
+				if (transforms[b] == null || !RenderBackend.inPhase(batch, phase)) continue;
+				pass.setPipeline(RenderSystem.getCompiledPipeline(batch.water ? IRIS_WATER : IRIS_SOLID));
+				pass.setUniform("DynamicTransforms", transforms[b]);
+				pass.setIndexBuffer(quadIndices, quadIndexType);
+				for (int c = batch.firstCommand, e = c + batch.commandCount; c < e; c++) {
+					long node = (long) cmds[c * 4] * Arena.ALIGN;
+					int n = cmds[c * 4 + 1];
+					long first = node + (long) cmds[c * 4 + 3] * QuadExpander.QUAD_BYTES;
+					pass.setVertexBuffer(0, arena.slice(first, (long) n * QuadExpander.QUAD_BYTES));
+					pass.drawIndexed(n * 6, 1, 0, 0, 0);
+				}
 			}
+		} finally {
+			pass.popDebugGroup();
 		}
-		pass.popDebugGroup();
+	}
+
+	@Override
+	public boolean waterInTranslucentPhase() {
+		// Shader packs only have a water program in the translucent phase. Vanilla's classic transparency
+		// draws translucent terrain in the same pass, after the opaque terrain; with improved transparency
+		// (order-independent) there is no such call, so water stays with the opaque LODs.
+		return irisMode || !Minecraft.getInstance().gameRenderer.useImprovedTransparency();
 	}
 
 	static RenderPipeline pipelineFor(Batch batch) {
@@ -301,48 +312,52 @@ public final class GpuBackend implements RenderBackend {
 	}
 
 	@Override
-	public void draw(Object passObj, Batch[] batches, int batchCount, int[] cmds) {
+	public void draw(Object passObj, Batch[] batches, int batchCount, int[] cmds, int phase) {
 		if (arena == null || uniforms == null || !(passObj instanceof RenderPass pass)) return;
 		if (irisMode) {
-			drawShaderPack(pass, batches, batchCount, cmds);
+			drawShaderPack(pass, batches, batchCount, cmds, phase);
 			return;
 		}
 		boolean useIndirect = indirect && FarView.config().allowIndirectDraw && commands != null;
 		boolean baseInstance = features.nonZeroFirstInstance();
 		int stride = slotStride();
 		pass.pushDebugGroup(() -> "FarView LODs");
-		GpuBufferSlice projection = RenderSystem.getProjectionMatrixBuffer();
-		GpuBufferSlice fog = RenderSystem.getShaderFog();
-		if (projection != null) pass.setUniform("Projection", projection);
-		if (fog != null) pass.setUniform("Fog", fog);
-		GpuBufferSlice whole = arena.slice(0, arena.size());
-		for (int b = 0; b < batchCount; b++) {
-			Batch batch = batches[b];
-			pass.setPipeline(RenderSystem.getCompiledPipeline(pipelineFor(batch)));
-			pass.setUniform("FarViewFrame", uniforms.slice((long) batch.uniformSlot * stride, UNIFORM_BYTES));
-			if (useIndirect) {
-				pass.setVertexBuffer(0, whole);
-				int done = 0;
-				while (done < batch.commandCount) {
-					int n = Math.min(batch.commandCount - done, maxIndirect);
-					pass.drawIndirect(commands.slice((long) (batch.firstCommand + done) * COMMAND_BYTES, (long) n * COMMAND_BYTES), n);
-					done += n;
-				}
-			} else if (baseInstance) {
-				pass.setVertexBuffer(0, whole);
-				for (int c = batch.firstCommand, e = c + batch.commandCount; c < e; c++) {
-					pass.draw(4, cmds[c * 4 + 1], 0, cmds[c * 4 + 3]);
-				}
-			} else {
-				for (int c = batch.firstCommand, e = c + batch.commandCount; c < e; c++) {
-					long first = (long) cmds[c * 4 + 3] * 16L;
-					int n = cmds[c * 4 + 1];
-					pass.setVertexBuffer(0, arena.slice(first, (long) n * 16L));
-					pass.draw(4, n, 0, 0);
+		try {
+			GpuBufferSlice projection = RenderSystem.getProjectionMatrixBuffer();
+			GpuBufferSlice fog = RenderSystem.getShaderFog();
+			if (projection != null) pass.setUniform("Projection", projection);
+			if (fog != null) pass.setUniform("Fog", fog);
+			GpuBufferSlice whole = arena.slice(0, arena.size());
+			for (int b = 0; b < batchCount; b++) {
+				Batch batch = batches[b];
+				if (!RenderBackend.inPhase(batch, phase)) continue;
+				pass.setPipeline(RenderSystem.getCompiledPipeline(pipelineFor(batch)));
+				pass.setUniform("FarViewFrame", uniforms.slice((long) batch.uniformSlot * stride, UNIFORM_BYTES));
+				if (useIndirect) {
+					pass.setVertexBuffer(0, whole);
+					int done = 0;
+					while (done < batch.commandCount) {
+						int n = Math.min(batch.commandCount - done, maxIndirect);
+						pass.drawIndirect(commands.slice((long) (batch.firstCommand + done) * COMMAND_BYTES, (long) n * COMMAND_BYTES), n);
+						done += n;
+					}
+				} else if (baseInstance) {
+					pass.setVertexBuffer(0, whole);
+					for (int c = batch.firstCommand, e = c + batch.commandCount; c < e; c++) {
+						pass.draw(4, cmds[c * 4 + 1], 0, cmds[c * 4 + 3]);
+					}
+				} else {
+					for (int c = batch.firstCommand, e = c + batch.commandCount; c < e; c++) {
+						long first = (long) cmds[c * 4 + 3] * 16L;
+						int n = cmds[c * 4 + 1];
+						pass.setVertexBuffer(0, arena.slice(first, (long) n * 16L));
+						pass.draw(4, n, 0, 0);
+					}
 				}
 			}
+		} finally {
+			pass.popDebugGroup();
 		}
-		pass.popDebugGroup();
 	}
 
 	@Override

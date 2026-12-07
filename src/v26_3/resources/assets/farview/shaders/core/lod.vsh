@@ -1,6 +1,9 @@
 #version 330
 #extension GL_ARB_separate_shader_objects : require
 
+// Phones (GLES via translation layers) may default to medium precision; LOD coordinates need full floats.
+precision highp float;
+precision highp int;
 layout(std140) uniform Projection {
     mat4 ProjMat;
 };
@@ -33,8 +36,9 @@ layout(location = 2) in vec4 QuadColor;
 
 layout(location = 0) flat out vec4 vColor;   // rgb lit colour, a = material
 layout(location = 1) out vec3 vRel;          // position relative to the camera
-layout(location = 2) out vec3 vTex;          // xy: face-plane position in blocks (world anchored), z: height above quad base
+layout(location = 2) out vec3 vTex;          // xy: face-plane position in blocks relative to vBase, z: height above quad base
 layout(location = 3) flat out vec2 vInfo;    // x: column width in blocks, y: face
+layout(location = 4) flat out ivec2 vBase;   // the quad's corner on the face plane, in whole blocks (world anchored)
 
 // Directional shade like vanilla: down, up, north, south, west, east.
 const float FACE_SHADE[6] = float[6](0.5, 1.0, 0.8, 0.8, 0.6, 0.6);
@@ -76,9 +80,14 @@ void main() {
         up = v * h;
     }
 
+    // Per-quad integer base + small local offset: the texture pattern stays exact and stable on every GPU,
+    // however far the quad is from the render origin.
+    vec3 p0 = vec3(float(QuadPos.x) * s, float(QuadPos.y), float(QuadPos.z) * s);
+    vec2 plane0 = face < 2 ? p0.xz : (face < 4 ? p0.xy : p0.zy);
+    vBase = ivec2(floor(plane0 + 0.5));
     vec3 rel = p + LodOrigin.xyz;
     vRel = rel;
-    vTex = vec3(plane, up);
+    vTex = vec3(plane - vec2(vBase), up);
     vInfo = vec2(s, float(face));
     gl_Position = ProjMat * LodViewMat * vec4(rel * LodParams.w, 1.0);
 

@@ -124,7 +124,11 @@ public final class BlockColors {
 		int rgb;
 		int tint = TINT_NONE;
 		if (material == Seg.MAT_WATER) {
-			rgb = 0xFFFFFF;
+			// Like vanilla: the (greyish) water texture times the biome water colour, and the texture's own
+			// transparency, so LOD water matches the real water next to it.
+			TextureAtlasSprite ws = models.getParticleMaterial(Blocks.WATER.defaultBlockState()).sprite();
+			rgb = spriteAvg.computeIfAbsent(ws, BlockColors::averageColor);
+			waterTextureAlpha = averageAlpha(ws);
 			tint = TINT_WATER;
 		} else if (material == Seg.MAT_LAVA) {
 			rgb = 0xD4600E;
@@ -179,6 +183,27 @@ public final class BlockColors {
 		if (b == Blocks.LEAF_LITTER) return TINT_DRY_FOLIAGE;
 		if (b == Blocks.WATER || b == Blocks.WATER_CAULDRON || b == Blocks.BUBBLE_COLUMN) return TINT_WATER;
 		return TINT_NONE;
+	}
+
+	/** Average opacity of the vanilla water texture (0..1), measured when the colour table is built. */
+	public static volatile float waterTextureAlpha = 0.73f;
+
+	private static float averageAlpha(TextureAtlasSprite sprite) {
+		try {
+			SpriteContents contents = sprite.contents();
+			NativeImage img = ((SpriteContentsAccessor) contents).farview$originalImage();
+			int w = contents.width(), h = Math.min(contents.height(), w); // first animation frame
+			long sum = 0, n = 0;
+			for (int y = 0; y < h; y++) {
+				for (int x = 0; x < w; x++) {
+					sum += (img.getPixel(x, y) >>> 24) & 0xFF;
+					n++;
+				}
+			}
+			return n == 0 ? 0.73f : Math.clamp(sum / (255f * n), 0.2f, 1f);
+		} catch (Throwable t) {
+			return 0.73f;
+		}
 	}
 
 	private static int averageColor(TextureAtlasSprite sprite) {
