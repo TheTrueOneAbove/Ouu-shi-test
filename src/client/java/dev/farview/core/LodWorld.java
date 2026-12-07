@@ -323,8 +323,23 @@ public final class LodWorld {
 
 	public void maintain(int lodRadius, double detailDistance, double growth) {
 		long now = System.currentTimeMillis();
-		if (now - lastMaintenance < 2000) return;
+		if (now - lastMaintenance < 2000 || !maintaining.compareAndSet(false, true)) return;
 		lastMaintenance = now;
+		// The scan walks every node: keep it off the render thread.
+		workers.submit(-1, () -> {
+			try {
+				maintain0(lodRadius, detailDistance, growth);
+			} finally {
+				maintaining.set(false);
+			}
+		});
+	}
+
+	private final java.util.concurrent.atomic.AtomicBoolean maintaining = new java.util.concurrent.atomic.AtomicBoolean();
+
+	private void maintain0(int lodRadius, double detailDistance, double growth) {
+		if (closed) return;
+		long now = System.currentTimeMillis();
 		List<LodNode> drop = new ArrayList<>();
 		for (LodNode n : nodes.values()) {
 			if (n.dirty) {
@@ -347,7 +362,8 @@ public final class LodWorld {
 			n.removed = true;
 			evicted.add(n);
 		}
-		workers.submit(-1, storage::flush);
+		storage.flush();
+		if (!drop.isEmpty()) epoch.incrementAndGet();
 	}
 
 	public void close() {

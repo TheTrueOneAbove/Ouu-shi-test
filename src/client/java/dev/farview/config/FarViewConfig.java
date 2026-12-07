@@ -276,7 +276,7 @@ public final class FarViewConfig {
 			case SNAPDRAGON_8_ELITE -> {
 				// 2 prime Oryon cores + 6 performance cores. Keep the prime cores free for the render and
 				// server threads; 3 workers at low priority keeps sustained clocks without thermal throttling.
-				chunks = 128; detail = 288; workers = 3; uploadKb = 2048; maxMb = 384; initMb = 48; segs = 10; throttle = 24; step = 2;
+				chunks = 128; detail = 288; workers = 3; uploadKb = 2048; maxMb = 384; initMb = 128; segs = 10; throttle = 24; step = 2;
 			}
 			case MOBILE_HIGH -> {
 				chunks = 96; detail = 128; workers = 3; uploadKb = 1024; maxMb = 256; initMb = 32; segs = 8; throttle = 26; step = 1;
