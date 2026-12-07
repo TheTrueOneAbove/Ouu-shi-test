@@ -133,9 +133,31 @@ public final class FarView {
 		} catch (Throwable t) {
 			LOG.warn("LOD generator unavailable for {}", dim, t);
 		}
-		world = new LodWorld(dim, level.getMinY(), new LodStorage(root), gen, workers);
+		LodStorage storage = new LodStorage(root);
+		checkPalette(storage);
+		world = new LodWorld(dim, level.getMinY(), storage, gen, workers);
 		worldLevel = level;
 		LOG.info("FarView: opened {} (generator: {})", root, gen != null ? "fast" : "off");
+	}
+
+	/**
+	 * Stored LODs refer to blocks by registry id (for their textures). If the block list changed (mods added
+	 * or removed, game update), those ids no longer match: start over rather than show wrong textures.
+	 */
+	private static void checkPalette(LodStorage storage) {
+		try {
+			String want = Long.toHexString(dev.farview.color.BlockColors.paletteHash());
+			Path f = storage.root().resolve("palette.txt");
+			String have = java.nio.file.Files.exists(f) ? java.nio.file.Files.readString(f).trim() : null;
+			if (have != null && !have.equals(want)) {
+				LOG.info("FarView: block list changed since these LODs were saved; rebuilding them");
+				storage.purge();
+			}
+			java.nio.file.Files.createDirectories(storage.root());
+			java.nio.file.Files.writeString(f, want);
+		} catch (Exception e) {
+			LOG.warn("FarView: could not check the block palette", e);
+		}
 	}
 
 	public static void closeWorld() {

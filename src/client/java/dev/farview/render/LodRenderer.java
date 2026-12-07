@@ -76,6 +76,11 @@ public final class LodRenderer {
 		quadBytes = backend.quadBytes();
 		if (!cfg.enabled || world == null || level == null) return;
 		BlockColors.ensureBuilt();
+		int[] table = BlockColors.spriteTable;
+		if (table != null && spriteTableVersion != BlockColors.spriteTableVersion) {
+			spriteTableVersion = BlockColors.spriteTableVersion;
+			backend.uploadSpriteTable(table, BlockColors.SPRITE_TABLE_W, BlockColors.SPRITE_TABLE_H);
+		}
 
 		Camera camera = mc.gameRenderer.mainCamera();
 		if (!camera.isInitialized()) return;
@@ -135,6 +140,7 @@ public final class LodRenderer {
 	}
 
 	private int quadBytes = Mesh.QUAD_BYTES;
+	private int spriteTableVersion = -1;
 
 	/** The GPU geometry format changed: drop every uploaded mesh and build them again. */
 	private void rebuildGpu(LodWorld world) {
@@ -540,15 +546,17 @@ public final class LodRenderer {
 		float ambient = sky ? 0.06f : (level.dimensionType().hasCeiling() ? 0.32f : 0.45f);
 		uniforms.putFloat(base + 80, day);
 		uniforms.putFloat(base + 84, ambient);
-		uniforms.putFloat(base + 88, 0.0f);
+		// Blocks per pixel at which textures start fading to their average colour: with mipmaps the texture
+		// stays clean until a block is about a pixel; without them it would shimmer much sooner.
+		uniforms.putFloat(base + 88, Minecraft.getInstance().options.mipmapLevels().get() > 0 ? 0.5f : 0.08f);
 		// Push LOD geometry 0.02% further from the eye: same screen position, slightly deeper, so real
 		// terrain always wins depth ties where both overlap.
 		uniforms.putFloat(base + 92, 1.0002f);
 		FarViewConfig cfg = FarView.config();
-		uniforms.putFloat(base + 96, cfg.rTextureStrength);
+		uniforms.putFloat(base + 96, spriteTableVersion >= 0 ? cfg.rTextureStrength : 0.0f);
 		uniforms.putFloat(base + 100, cfg.waterAlpha());
 		uniforms.putFloat(base + 104, cfg.rShading);
-		uniforms.putFloat(base + 108, 0.0f);
+		uniforms.putFloat(base + 108, BlockColors.waterTextureAlpha);
 	}
 
 	/** Called from the version hook inside (or right after) the opaque terrain pass. */

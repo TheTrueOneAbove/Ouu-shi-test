@@ -84,7 +84,7 @@ public final class FarViewConfig {
 	public enum Quality {
 		AUTO("Auto (device)", 0, 0, null, null, 1, -1, -1),
 		LOW("Low", 64, 96, VerticalQuality.LOW, Dropoff.LOW, 2, 0, 0),
-		MEDIUM("Medium", 128, 160, VerticalQuality.MEDIUM, Dropoff.MEDIUM, 1, 60, 60),
+		MEDIUM("Medium", 128, 160, VerticalQuality.MEDIUM, Dropoff.MEDIUM, 1, 100, 70),
 		HIGH("High", 256, 256, VerticalQuality.HIGH, Dropoff.HIGH, 1, 100, 100),
 		EXTREME("Extreme", 512, 384, VerticalQuality.EXTREME, Dropoff.EXTREME, 1, 100, 100);
 
@@ -227,7 +227,7 @@ public final class FarViewConfig {
 			}
 		}
 		Quality q = rQuality = Quality.parse(quality);
-		int texture = dev.isMobile() ? 80 : 100, shade = dev.isMobile() ? 80 : 100;
+		int texture = 100, shade = 100;
 		VerticalQuality vq = segs >= 16 ? VerticalQuality.HIGH : VerticalQuality.MEDIUM;
 		Dropoff drop = Dropoff.MEDIUM;
 		int hres = 1;

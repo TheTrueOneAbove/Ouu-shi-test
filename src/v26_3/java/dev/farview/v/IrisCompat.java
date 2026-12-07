@@ -93,6 +93,32 @@ public final class IrisCompat {
 		}
 	}
 
+	private static @Nullable MethodHandle blockIds;
+
+	/**
+	 * The shader pack's id for a block state (its block.properties), as Iris puts in mc_Entity, or -1. This is
+	 * how packs recognise water for waves and reflections.
+	 */
+	public static int blockId(net.minecraft.world.level.block.state.BlockState state) {
+		probe();
+		if (api == null) return -1;
+		try {
+			if (blockIds == null) {
+				Class<?> c = Class.forName("net.irisshaders.iris.shaderpack.materialmap.WorldRenderingSettings");
+				Object inst = c.getField("INSTANCE").get(null);
+				blockIds = MethodHandles.publicLookup().findVirtual(c, "getBlockStateIds",
+					MethodType.methodType(it.unimi.dsi.fastutil.objects.Object2IntMap.class)).bindTo(inst);
+			}
+			Object map = blockIds.invoke();
+			if (!(map instanceof it.unimi.dsi.fastutil.objects.Object2IntMap<?> m)) return -1;
+			@SuppressWarnings("unchecked")
+			var ids = (it.unimi.dsi.fastutil.objects.Object2IntMap<Object>) m;
+			return ids.containsKey(state) ? ids.getInt(state) : -1;
+		} catch (Throwable t) {
+			return -1;
+		}
+	}
+
 	@SuppressWarnings({"unchecked", "rawtypes"})
 	private static Object enumValue(Class<?> cls, String name) {
 		return Enum.valueOf((Class) cls, name);

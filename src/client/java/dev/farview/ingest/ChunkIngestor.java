@@ -17,6 +17,7 @@ public final class ChunkIngestor {
 		final int[] top = new int[MAX_RUNS], bottom = new int[MAX_RUNS];
 		final int[] topInfo = new int[MAX_RUNS], bodyInfo = new int[MAX_RUNS];
 		final int[] mat = new int[MAX_RUNS], emit = new int[MAX_RUNS];
+		final int[] topTex = new int[MAX_RUNS], bodyTex = new int[MAX_RUNS];
 		int n;
 	}
 
@@ -59,13 +60,16 @@ public final class ChunkIngestor {
 								if (r.n >= MAX_RUNS - 1) { in = false; break; }
 								r.top[r.n] = y;
 								r.topInfo[r.n] = info;
+								r.topTex[r.n] = table.tex(state);
 								r.bodyInfo[r.n] = 0;
+								r.bodyTex[r.n] = 0;
 								r.mat[r.n] = m;
 								r.emit[r.n] = m == Seg.MAT_LAVA ? 15 : 0;
 								in = true;
 								curMat = m;
 							} else if (y == r.top[r.n] - 1) {
 								r.bodyInfo[r.n] = info;
+								r.bodyTex[r.n] = table.tex(state);
 							}
 							int e = table.emission(state);
 							if (e > r.emit[r.n]) r.emit[r.n] = e;
@@ -91,19 +95,20 @@ public final class ChunkIngestor {
 				for (int i = 0; i < r.n; i++) {
 					int top = r.top[i], bottom = r.bottom[i];
 					if (bottom > top) continue;
-					int sky = i == 0 ? 15 : 7;
+					// Under leaves (a tree trunk) there is still plenty of sky light; under solid rock much less.
+					int sky = i == 0 ? 15 : (r.mat[i - 1] == Seg.MAT_LEAVES || r.mat[i - 1] == Seg.MAT_WATER ? 13 : 7);
 					var biome = snap.biome(x, top, z);
 					int rgb = BiomeTint.color(r.topInfo[i], biome, wx0 + x, wz0 + z);
 					int body = r.bodyInfo[i];
 					if (body != 0 && top > bottom) {
 						int bodyRgb = BiomeTint.color(body, biome, wx0 + x, wz0 + z);
-						if (bodyRgb != rgb) {
-							tmp[n++] = Seg.make(top, top, rgb, sky, r.emit[i], r.mat[i], true);
-							tmp[n++] = Seg.make(top - 1, bottom, bodyRgb, sky, r.emit[i], BlockColors.material(body), false);
+						if (bodyRgb != rgb || r.bodyTex[i] != r.topTex[i]) {
+							tmp[n++] = Seg.make(top, top, rgb, sky, r.emit[i], r.mat[i], true, r.topTex[i]);
+							tmp[n++] = Seg.make(top - 1, bottom, bodyRgb, sky, r.emit[i], BlockColors.material(body), false, r.bodyTex[i]);
 							continue;
 						}
 					}
-					tmp[n++] = Seg.make(top, bottom, rgb, sky, r.emit[i], r.mat[i], false);
+					tmp[n++] = Seg.make(top, bottom, rgb, sky, r.emit[i], r.mat[i], false, r.topTex[i]);
 				}
 				long[] col = java.util.Arrays.copyOf(tmp, n);
 				out[(z << 4) | x] = Columns.limit(col, maxSegs);
@@ -146,6 +151,8 @@ public final class ChunkIngestor {
 						r.bottom[w] = r.bottom[i];
 						r.topInfo[w] = r.topInfo[i];
 						r.bodyInfo[w] = r.bodyInfo[i];
+						r.topTex[w] = r.topTex[i];
+						r.bodyTex[w] = r.bodyTex[i];
 						r.mat[w] = r.mat[i];
 						r.emit[w] = r.emit[i];
 					}

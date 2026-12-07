@@ -40,6 +40,8 @@ public final class GpuBackend implements RenderBackend {
 		.withUniform("Projection", UniformType.UNIFORM_BUFFER)
 		.withUniform("Fog", UniformType.UNIFORM_BUFFER)
 		.withUniform("FarViewFrame", UniformType.UNIFORM_BUFFER)
+		.withSampler("Sampler0")
+		.withSampler("LodSprites")
 		.build();
 
 	public static final RenderPipeline LOD = pipeline("pipeline/lod", false, false);
@@ -187,6 +189,7 @@ public final class GpuBackend implements RenderBackend {
 		GpuBufferSlice fog = RenderSystem.getShaderFog();
 		if (projection != null) pass.setUniform("Projection", projection);
 		if (fog != null) pass.setUniform("Fog", fog);
+		bindTextures(pass);
 		GpuBufferSlice whole = arena.slice(0, arena.size());
 		for (int b = 0; b < batchCount; b++) {
 			Batch batch = batches[b];
@@ -217,8 +220,36 @@ public final class GpuBackend implements RenderBackend {
 		}
 	}
 
+	private com.mojang.blaze3d.textures.@Nullable GpuTexture spriteTex;
+	private com.mojang.blaze3d.textures.@Nullable GpuTextureView spriteView;
+
+	@Override
+	public void uploadSpriteTable(int[] argb, int width, int height) {
+		if (spriteTex == null) {
+			spriteTex = device.createTexture(() -> "FarView block textures",
+				com.mojang.blaze3d.textures.GpuTexture.USAGE_TEXTURE_BINDING | com.mojang.blaze3d.textures.GpuTexture.USAGE_COPY_DST,
+				GpuFormat.RGBA8_UNORM, width, height, 1, 1);
+			spriteView = device.createTextureView(spriteTex);
+		}
+		try (com.mojang.blaze3d.platform.NativeImage img = new com.mojang.blaze3d.platform.NativeImage(width, height, false)) {
+			for (int y = 0; y < height; y++) for (int x = 0; x < width; x++) img.setPixel(x, y, argb[y * width + x]);
+			device.createCommandEncoder().writeToTexture(spriteTex, img);
+		}
+	}
+
+	private void bindTextures(RenderPass pass) {
+		var atlas = net.minecraft.client.Minecraft.getInstance().getTextureManager()
+			.getTexture(net.minecraft.client.renderer.texture.TextureAtlas.LOCATION_BLOCKS).getTextureView();
+		pass.bindTexture("Sampler0", atlas, RenderSystem.getSamplerCache().getClampToEdge(com.mojang.blaze3d.textures.FilterMode.NEAREST, true));
+		var sprites = spriteView != null ? spriteView : atlas;
+		pass.bindTexture("LodSprites", sprites, RenderSystem.getSamplerCache().getClampToEdge(com.mojang.blaze3d.textures.FilterMode.NEAREST));
+	}
+
 	@Override
 	public void close() {
+		if (spriteTex != null) spriteTex.close();
+		spriteTex = null;
+		spriteView = null;
 		if (arena != null) arena.close();
 		if (uniforms != null) uniforms.close();
 		if (commands != null) commands.close();

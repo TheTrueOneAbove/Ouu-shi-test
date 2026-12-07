@@ -31,6 +31,8 @@ public final class QuadExpander {
 	public float u = 0.5f, v = 0.5f;
 	/** Alpha written for water vertices. */
 	public int waterAlpha = 180;
+	/** Shader pack block id for water (from the pack's block.properties), or -1. */
+	public int waterEntity = -1;
 
 	/**
 	 * @return a buffer (owned by this expander, valid until the next call) holding {@code count * QUAD_BYTES}
@@ -50,8 +52,8 @@ public final class QuadExpander {
 			int o = base + q * 16;
 			short qx = in.getShort(o), qy = in.getShort(o + 2), qz = in.getShort(o + 4);
 			int meta = in.getShort(o + 6) & 0xFFFF;
-			int w = in.getShort(o + 8) & 0xFFFF, h = in.getShort(o + 10) & 0xFFFF;
-			int r = in.get(o + 12) & 0xFF, g = in.get(o + 13) & 0xFF, b = in.get(o + 14) & 0xFF, mat = in.get(o + 15) & 0xFF;
+			int w = in.getShort(o + 8) & 63, h = in.getShort(o + 10) & 0xFFFF;
+			int r = in.get(o + 12) & 0xFF, g = in.get(o + 13) & 0xFF, b = in.get(o + 14) & 0xFF, mat = in.get(o + 15) & 3;
 			int face = meta & 7;
 			int level = (meta >> 3) & 15;
 			int sky = (meta >> 7) & 15, blk = (meta >> 11) & 15;
@@ -77,7 +79,8 @@ public final class QuadExpander {
 				out.putFloat(u).putFloat(v);
 				out.putShort((short) (blk * 16)).putShort((short) (sky * 16));
 				out.put(n[0]).put(n[1]).put(n[2]).put((byte) 0);
-				out.putShort((short) -1).putShort((short) 0);
+				// mc_Entity: the pack's own id for water, so its water shader (waves, reflections) applies.
+				out.putShort((short) (mat == 1 ? waterEntity : -1)).putShort((short) 0);
 				out.putFloat(u).putFloat(v);
 				out.put(t[0]).put(t[1]).put(t[2]).put((byte) 127);
 				out.putInt(0);

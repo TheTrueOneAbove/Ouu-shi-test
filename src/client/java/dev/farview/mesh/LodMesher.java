@@ -14,9 +14,10 @@ import org.lwjgl.system.MemoryUtil;
  * <pre>
  *   short x, y, z   min corner; x/z in column units of the node's level, relative to the render origin
  *   short meta      face(3) | level(4) | skyLight(4) | blockLight(4)
- *   ushort w, h     size: w along the face's horizontal axis (columns), h along its second axis
- *                   (columns for up/down faces, blocks for side faces)
- *   rgba8 colour
+ *   ushort w, h     size: w along the face's horizontal axis (columns, low 6 bits; the high 10 bits hold
+ *                   the low bits of the texture id), h along its second axis (columns for up/down faces,
+ *                   blocks for side faces)
+ *   rgba8 colour    flat colour; A = material (bits 0-1) | texture id bit 10 (bit 2)
  * </pre>
  * Faces are grouped DOWN, UP, NORTH, SOUTH, WEST, EAST so the renderer can skip whole groups that face
  * away from the camera, followed by one group with every water face (drawn translucent, after the rest).
@@ -142,16 +143,16 @@ public final class LodMesher {
 		for (int c = 0; c < NodeData.COLUMNS; c++) {
 			used[c] = false;
 			int s = d.start(c);
-			if (s == d.end(c) || (seaFloor && !floorUnderWater(d, c))) { key[c] = 0; continue; }
+			if (s == d.end(c) || (seaFloor && !floorUnderWater(d, c))) { key[c] = 0; used[c] = true; continue; }
 			long seg = d.seg(seaFloor ? s + 1 : s);
-			// key: top y + colour + light + material, with bit 63 set so an empty column (0) never matches.
-			key[c] = (1L << 63) | (seg & 0x07FF_FFFF_FFFF_FFFFL & ~(0xFFFL << 12));
+			// key: top y + colour + texture + light + material.
+			key[c] = Seg.lookKey(seg);
 		}
 		for (int z = 0; z < 32; z++) {
 			for (int x = 0; x < 32; x++) {
 				int c = (z << 5) | x;
 				long k = key[c];
-				if (k == 0 || used[c]) continue;
+				if (used[c]) continue;
 				int w = 1;
 				while (x + w < 32 && !used[c + w] && key[c + w] == k) w++;
 				int h = 1;
@@ -193,6 +194,15 @@ public final class LodMesher {
 			return;
 		}
 		int nc = NodeData.idx(nx, nz);
+		// Light the side from the air in front of it: where the neighbour's surface is lower, that air is open
+		// to the sky (tree trunks, cliff faces), even if this segment itself is covered from above.
+		int ns = src.start(nc);
+		if (ns < src.end(nc) && Seg.top(src.seg(ns)) < top) {
+			int open = Seg.sky(src.seg(ns));
+			if (open > Seg.sky(seg)) seg = Seg.withLight(seg, open, Seg.block(seg));
+		} else if (ns == src.end(nc) && Seg.sky(seg) < 15) {
+			seg = Seg.withLight(seg, 15, Seg.block(seg));
+		}
 		int curTop = top;
 		for (int i = src.start(nc), e = src.end(nc); i < e && curTop >= bottom; i++) {
 			long o = src.seg(i);
@@ -221,9 +231,12 @@ public final class LodMesher {
 		int meta = face | lvlBits | (Seg.sky(seg) << 7) | (Seg.block(seg) << 11);
 		long first = (x & 0xFFFFL) | ((long) (y & 0xFFFF) << 16) | ((long) (z & 0xFFFF) << 32) | ((long) (meta & 0xFFFF) << 48);
 		int rgb = Seg.rgb(seg);
+		int tex = Seg.tex(seg);
 		// RGBA8 in memory order R, G, B, A (little-endian int: A<<24 | B<<16 | G<<8 | R).
-		int rgba = ((rgb >>> 16) & 0xFF) | (rgb & 0xFF00) | ((rgb & 0xFF) << 16) | (Seg.mat(seg) << 24);
-		long second = (w & 0xFFFFL) | ((long) (h & 0xFFFF) << 16) | ((long) rgba << 32);
+		int a = Seg.mat(seg) | ((tex >> 10) & 1) << 2;
+		int rgba = ((rgb >>> 16) & 0xFF) | (rgb & 0xFF00) | ((rgb & 0xFF) << 16) | (a << 24);
+		int wt = (w & 63) | (tex & 0x3FF) << 6;
+		long second = (wt & 0xFFFFL) | ((long) (h & 0xFFFF) << 16) | ((long) rgba << 32);
 		L.add(Seg.mat(seg) == Seg.MAT_WATER ? WATER_GROUP : face, first, second);
 	}
 

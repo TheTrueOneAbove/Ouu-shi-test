@@ -41,8 +41,8 @@ mechanism Iris offers every mod.
   dedicated programs (`dh_terrain`, Voxy's patches), which FarView cannot provide. Many packs also fade
   everything out at the vanilla render distance (`far`), which can hide distant LODs.
 - LODs don't cast shadows in shader packs yet.
-- LOD water is drawn in the shader pack's water (translucent) phase, so packs give it their own water
-  look. (Drawing it in the opaque phase is what caused the `no attachment group for terrain_translucent`
+- LOD water is drawn in the shader pack's water (translucent) phase and carries the pack's own water id
+  (from its `block.properties`), so the pack's water shader (waves, reflections) applies to it. (Drawing it in the opaque phase is what caused the `no attachment group for terrain_translucent`
   crash in earlier builds.)
 - Iris only supports the OpenGL backend, so this mode is OpenGL only.
 - On 26.2, LODs are drawn as normal and are not shader-pack aware.
@@ -54,7 +54,7 @@ Like Distant Horizons, a single **Quality** setting picks everything at once:
 | Preset | LOD distance | Full-detail radius | Vertical quality | Drop-off | Horizontal res. | Block texture | Shading |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Low | 64 chunks | 96 blocks | Low | Low | 2 blocks | off | off |
-| Medium | 128 chunks | 160 blocks | Medium | Medium | 1 block | 60% | 60% |
+| Medium | 128 chunks | 160 blocks | Medium | Medium | 1 block | 100% | 70% |
 | High | 256 chunks | 256 blocks | High | High | 1 block | 100% | 100% |
 | Extreme | 512 chunks | 384 blocks | Extreme | Extreme | 1 block | 100% | 100% |
 | Auto (default) | tuned for your device (see the profiles below) | | | | |
@@ -83,11 +83,15 @@ Switching between detail levels uses a small margin (a node splits at the thresh
 ## Looks
 
 - **Shading:** every side of the terrain gets its own brightness like vanilla blocks, plus sky light,
-  block light and day/night. There is also a soft shadow where walls meet the ground.
-- **Block texture:** the same idea as Distant Horizons' noise texture. Each block gets its own slightly
-  different tone, plus a finer 4×4 "pixel" layer up close. It is computed in the shader from the block
-  position, so it needs no texture memory. It fades out once a block is smaller than a pixel, so distant
-  terrain never shimmers.
+  block light and day/night. The sides of trunks and cliffs are lit by the open air in front of them, so
+  they don't turn black. There is also a soft one-block shadow where walls meet the ground.
+- **Real block textures:** LODs are drawn with the game's own block textures, straight from the block
+  atlas (your resource pack included), one tile per block, like Voxy, so distant terrain looks like normal
+  chunks. Grass, leaves and water get their biome colours. Leaves show their cut-outs as a dark canopy, like
+  Fast leaves. Water uses the real animated water texture and its own transparency. Once a block is only a
+  pixel or two on screen, it fades to the texture's average colour, so far terrain never shimmers (sooner
+  when Mipmap Levels is 0). Blocks with no known texture (some modded ones) get a procedural per-block
+  tone instead.
 - **Transparent water:** LOD water is drawn see-through, after the solid LODs, so sea floors, shores and
   underwater cliffs show through, like Voxy and Distant Horizons. The opacity can be adjusted. The sea
   floor is meshed with the same greedy merging as land, and water faces are only made where water meets
@@ -130,7 +134,9 @@ applies the changes immediately, and **Cancel** throws them away.
 - **Real terrain:** every chunk the client loads, or unloads after you edit it, is turned into columns.
   Those columns replace generated data, and changes propagate up to all coarser levels.
 - **Storage:** compressed region files under `.minecraft/farview/<world>/<dimension>/`, so revisiting a
-  world is instant. LODs saved by older FarView builds are rebuilt once (the format changed).
+  world is instant. LODs saved by older FarView builds are rebuilt once (the format changed). Stored LODs
+  refer to blocks by registry id for their textures; if your block list changes (mods added or removed),
+  that dimension's LODs are rebuilt automatically.
 - **Meshing:** a greedy mesher merges flat tops into big rectangles. Hidden side faces are dropped, and
   short skirts hide cracks between levels. Underground air pockets are filled so caves cost no
   triangles. Meshing takes about 0.15 ms per node per thread.
@@ -164,7 +170,7 @@ applies the changes immediately, and **Cancel** throws them away.
 | --- | --- | --- |
 | `enabled` | `true` | Master switch |
 | `quality` | `AUTO` | Preset: `AUTO`, `LOW`, `MEDIUM`, `HIGH`, `EXTREME` |
-| `lodTexture` | preset | Block texture strength in percent (0 = flat colours, up to 200) |
+| `lodTexture` | preset | Block texture strength in percent (0 = flat colours, 100 = full textures) |
 | `shading` | preset | Wall-foot shading strength in percent |
 | `transparentWater` | `true` | See-through LOD water |
 | `waterOpacity` | auto | Water opacity in percent (auto = the water texture's own) |
@@ -198,11 +204,11 @@ applies the changes immediately, and **Cancel** throws them away.
   checks the GPU name (Adreno 830, including Turnip, Zink and ANGLE driver names).
 - The S25 profile leaves the two prime Oryon cores to the game's render and server threads. It uses 3
   low-priority workers so the phone keeps sustained clocks instead of throttling from heat.
-- Geometry is compact (16 bytes per quad, no index buffer), and fragment work is small (colour, a
-  two-hash block texture, a shading term, per-pixel fog). Draws go nearest-first, which suits Adreno's
-  tile-based renderer and LRZ. Only water is blended.
-- The Auto preset on the S25 uses 80% block texture and shading. Pick **Low** if you want the very
-  cheapest fragment work.
+- Geometry is compact (16 bytes per quad, no index buffer), and fragment work is small (one atlas
+  texture read, a shading term, per-pixel fog). The per-block texture lookups happen once per quad in the
+  vertex shader. Draws go nearest-first, which suits Adreno's tile-based renderer and LRZ. Only water is
+  blended.
+- Pick **Low** (flat colours) if you want the very cheapest fragment work.
 - Under GL translation layers such as MobileGlues, GPU multi-draw is not available. FarView then draws
   each node in one call and merges nodes that sit next to each other in GPU memory, to keep the number
   of draw calls low.
