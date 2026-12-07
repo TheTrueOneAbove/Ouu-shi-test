@@ -29,6 +29,11 @@ public final class NodeData {
 	public final int maxY;
 	public final int knownCount;
 	public final int realCount;
+	/** Most segments in any one column. */
+	public final int maxColumnSegments;
+	// Cached reduced copy for the last vertical-quality limit asked for (immutable, so safe to share).
+	private volatile NodeData limitedView;
+	private volatile int limitedFor = -1;
 
 	NodeData(int[] offsets, long[] segs, byte[] flags) {
 		this.offsets = offsets;
@@ -48,6 +53,30 @@ public final class NodeData {
 		}
 		this.knownCount = known;
 		this.realCount = real;
+		int most = 0;
+		for (int c = 0; c < COLUMNS; c++) most = Math.max(most, offsets[c + 1] - offsets[c]);
+		this.maxColumnSegments = most;
+	}
+
+	/**
+	 * This data with at most {@code maxSegs} layers per column (see {@link Columns#limit}). A heightmap
+	 * (1 layer) still keeps surface water separate from the ground under it, so water stays see-through.
+	 */
+	public NodeData limited(int maxSegs) {
+		if (maxColumnSegments <= maxSegs) return this;
+		NodeData v = limitedView;
+		if (v != null && limitedFor == maxSegs) return v;
+		Builder b = new Builder();
+		for (int c = 0; c < COLUMNS; c++) {
+			long[] col = column(c);
+			int lim = maxSegs;
+			if (lim < 2 && col.length >= 2 && Seg.mat(col[0]) == Seg.MAT_WATER) lim = 2;
+			b.set(c, Columns.limit(col, lim), flags[c]);
+		}
+		v = b.build();
+		limitedView = v;
+		limitedFor = maxSegs;
+		return v;
 	}
 
 	public static int idx(int x, int z) {

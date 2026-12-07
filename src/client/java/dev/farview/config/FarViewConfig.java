@@ -34,8 +34,18 @@ public final class FarViewConfig {
 	public int uploadBudgetKb = -1;
 	/** GPU memory cap for LOD geometry in MiB; -1 = auto. */
 	public int maxGpuMemoryMb = -1;
-	/** Base segment cap per column at level 0. */
-	public int maxSegments = -1;
+	/**
+	 * Vertical quality (like Distant Horizons): HEIGHT_MAP, LOW, MEDIUM, HIGH, EXTREME or PIXEL_ART; empty =
+	 * from the preset. How many separate layers (overhangs, caves, floating islands) each column keeps.
+	 */
+	public String verticalQuality = "";
+	/**
+	 * Detail drop-off (like Distant Horizons' horizontal quality): LOWEST, LOW, MEDIUM, HIGH or EXTREME;
+	 * empty = from the preset. Higher keeps fine detail further away.
+	 */
+	public String dropoff = "";
+	/** Finest horizontal LOD resolution in blocks: 1, 2, 4, 8 or 16; -1 = from the preset. */
+	public int horizontalResolution = -1;
 	/** Extend fog to the LOD distance instead of the vanilla render distance. */
 	public boolean extendFog = true;
 	/** Pause background work while frame times are above this many ms (0 = never). */
@@ -58,7 +68,10 @@ public final class FarViewConfig {
 	public transient long rUploadBudget;
 	public transient long rMaxGpuBytes;
 	public transient long rInitialGpuBytes;
-	public transient int rMaxSegments;
+	public transient VerticalQuality rVertical;
+	public transient Dropoff rDropoff;
+	/** Finest LOD level drawn: 2^level blocks per column. */
+	public transient int rMinLevel;
 	public transient int rThrottleMs;
 	public transient int rGenSamplesStep;
 	public transient Quality rQuality;
@@ -69,20 +82,24 @@ public final class FarViewConfig {
 
 	/** Visual presets. AUTO uses the device profile. */
 	public enum Quality {
-		AUTO("Auto (device)", 0, 0, 0, -1, -1),
-		LOW("Low", 64, 96, 4, 0, 0),
-		MEDIUM("Medium", 128, 160, 8, 60, 60),
-		HIGH("High", 256, 256, 12, 100, 100),
-		EXTREME("Extreme", 512, 384, 20, 100, 100);
+		AUTO("Auto (device)", 0, 0, null, null, 1, -1, -1),
+		LOW("Low", 64, 96, VerticalQuality.LOW, Dropoff.LOW, 2, 0, 0),
+		MEDIUM("Medium", 128, 160, VerticalQuality.MEDIUM, Dropoff.MEDIUM, 1, 60, 60),
+		HIGH("High", 256, 256, VerticalQuality.HIGH, Dropoff.HIGH, 1, 100, 100),
+		EXTREME("Extreme", 512, 384, VerticalQuality.EXTREME, Dropoff.EXTREME, 1, 100, 100);
 
 		public final String label;
-		final int chunks, detail, segs, texture, shading;
+		final int chunks, detail, hres, texture, shading;
+		final VerticalQuality vertical;
+		final Dropoff dropoff;
 
-		Quality(String label, int chunks, int detail, int segs, int texture, int shading) {
+		Quality(String label, int chunks, int detail, VerticalQuality vertical, Dropoff dropoff, int hres, int texture, int shading) {
 			this.label = label;
 			this.chunks = chunks;
 			this.detail = detail;
-			this.segs = segs;
+			this.vertical = vertical;
+			this.dropoff = dropoff;
+			this.hres = hres;
 			this.texture = texture;
 			this.shading = shading;
 		}
@@ -95,9 +112,55 @@ public final class FarViewConfig {
 		}
 	}
 
+	/** Layers kept per column, like Distant Horizons' vertical quality. */
+	public enum VerticalQuality {
+		HEIGHT_MAP("Heightmap", 1), LOW("Low", 4), MEDIUM("Medium", 8), HIGH("High", 12), EXTREME("Extreme", 20),
+		PIXEL_ART("Pixel art", 32);
+
+		public final String label;
+		public final int base;
+
+		VerticalQuality(String label, int base) {
+			this.label = label;
+			this.base = base;
+		}
+
+		/** Layer cap for one LOD level: coarser levels keep fewer, except pixel art (and heightmap: always 1). */
+		public int segments(int level) {
+			if (this == HEIGHT_MAP) return 1;
+			if (this == PIXEL_ART) return base;
+			return Math.max(2, base - level * Math.max(1, base / 6));
+		}
+
+		public static VerticalQuality parse(String s, VerticalQuality def) {
+			if (s != null) for (VerticalQuality v : values()) if (v.name().equalsIgnoreCase(s.trim())) return v;
+			return def;
+		}
+	}
+
+	/** How fast detail falls off with distance, like Distant Horizons' horizontal quality. */
+	public enum Dropoff {
+		LOWEST("Lowest", 1.5), LOW("Low", 1.75), MEDIUM("Medium", 2.0), HIGH("High", 2.4), EXTREME("Extreme", 2.9);
+
+		public final String label;
+		/** Each coarser level starts this many times further away than the previous one. */
+		public final double growth;
+
+		Dropoff(String label, double growth) {
+			this.label = label;
+			this.growth = growth;
+		}
+
+		public static Dropoff parse(String s, Dropoff def) {
+			if (s != null) for (Dropoff d : values()) if (d.name().equalsIgnoreCase(s.trim())) return d;
+			return def;
+		}
+	}
+
 	/** True when a visual setting overrides the preset. */
 	public boolean customized() {
-		return lodDistanceChunks > 0 || detailDistance > 0 || maxSegments > 0 || lodTexture >= 0 || shading >= 0;
+		return lodDistanceChunks > 0 || detailDistance > 0 || lodTexture >= 0 || shading >= 0
+			|| !verticalQuality.isEmpty() || !dropoff.isEmpty() || horizontalResolution > 0;
 	}
 
 	/** Select a preset: visual settings go back to following it. */
@@ -105,9 +168,16 @@ public final class FarViewConfig {
 		quality = q.name();
 		lodDistanceChunks = -1;
 		detailDistance = -1;
-		maxSegments = -1;
 		lodTexture = -1;
 		shading = -1;
+		verticalQuality = "";
+		dropoff = "";
+		horizontalResolution = -1;
+	}
+
+	/** Water opacity actually used: the setting, or the vanilla water texture's own transparency. */
+	public float waterAlpha() {
+		return waterOpacity >= 0 ? rWaterOpacity : dev.farview.color.BlockColors.waterTextureAlpha;
 	}
 
 	public static Path path() {
@@ -158,6 +228,9 @@ public final class FarViewConfig {
 		}
 		Quality q = rQuality = Quality.parse(quality);
 		int texture = dev.isMobile() ? 80 : 100, shade = dev.isMobile() ? 80 : 100;
+		VerticalQuality vq = segs >= 16 ? VerticalQuality.HIGH : VerticalQuality.MEDIUM;
+		Dropoff drop = Dropoff.MEDIUM;
+		int hres = 1;
 		if (q != Quality.AUTO) {
 			// Scale the memory cap with the reach the preset asks for (area grows with distance, but coarser
 			// levels keep the growth well below quadratic).
@@ -165,14 +238,20 @@ public final class FarViewConfig {
 			maxMb = (int) (maxMb * scale);
 			chunks = q.chunks;
 			detail = q.detail;
-			segs = q.segs;
+			vq = q.vertical;
+			drop = q.dropoff;
+			hres = q.hres;
 			texture = q.texture;
 			shade = q.shading;
 		}
 		rTextureStrength = Math.clamp(lodTexture >= 0 ? lodTexture : texture, 0, 200) / 100f;
 		rShading = Math.clamp(shading >= 0 ? shading : shade, 0, 100) / 100f;
-		rWaterOpacity = Math.clamp(waterOpacity >= 0 ? waterOpacity : 70, 10, 100) / 100f;
-		rTransparentWater = transparentWater && rWaterOpacity < 1f;
+		rWaterOpacity = Math.clamp(waterOpacity >= 0 ? waterOpacity : 73, 10, 100) / 100f;
+		rTransparentWater = transparentWater && waterOpacity < 100;
+		rVertical = VerticalQuality.parse(verticalQuality, vq);
+		rDropoff = Dropoff.parse(dropoff, drop);
+		int res = horizontalResolution > 0 ? horizontalResolution : hres;
+		rMinLevel = Math.clamp(31 - Integer.numberOfLeadingZeros(Math.max(1, res)), 0, 4);
 		rLodDistanceBlocks = Math.max(32, lodDistanceChunks > 0 ? lodDistanceChunks : chunks) * 16;
 		rLodDistanceBlocks = Math.min(rLodDistanceBlocks, 16384);
 		rDetailDistance = Math.max(64, detailDistance > 0 ? detailDistance : detail);
@@ -180,7 +259,6 @@ public final class FarViewConfig {
 		rUploadBudget = (long) Math.max(64, uploadBudgetKb > 0 ? uploadBudgetKb : uploadKb) * 1024L;
 		rMaxGpuBytes = (long) Math.max(16, maxGpuMemoryMb > 0 ? maxGpuMemoryMb : maxMb) * 1024L * 1024L;
 		rInitialGpuBytes = Math.min(rMaxGpuBytes, (long) initMb * 1024L * 1024L);
-		rMaxSegments = Math.max(2, Math.min(32, maxSegments > 0 ? maxSegments : segs));
 		rThrottleMs = throttleFrameMs >= 0 ? throttleFrameMs : throttle;
 		rGenSamplesStep = step;
 	}

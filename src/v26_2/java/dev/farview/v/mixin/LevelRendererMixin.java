@@ -28,6 +28,8 @@ public abstract class LevelRendererMixin {
 		target = "Lnet/minecraft/client/renderer/chunk/ChunkSectionsToRender;renderGroup(Lnet/minecraft/client/renderer/chunk/ChunkSectionLayerGroup;Lcom/mojang/blaze3d/textures/GpuSampler;)V"))
 	private void farview$drawLods(ChunkSectionsToRender chunks, ChunkSectionLayerGroup group, GpuSampler sampler,
 								  Operation<Void> original) {
+		// LOD water goes before the real translucent terrain, so the real water blends over it.
+		if (group == ChunkSectionLayerGroup.TRANSLUCENT) FarView.drawWaterInPass(null);
 		original.call(chunks, group, sampler);
 		if (group == ChunkSectionLayerGroup.OPAQUE) FarView.drawInPass(null);
 	}

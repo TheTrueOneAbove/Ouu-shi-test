@@ -41,6 +41,9 @@ mechanism Iris offers every mod.
   dedicated programs (`dh_terrain`, Voxy's patches), which FarView cannot provide. Many packs also fade
   everything out at the vanilla render distance (`far`), which can hide distant LODs.
 - LODs don't cast shadows in shader packs yet.
+- LOD water is drawn in the shader pack's water (translucent) phase, so packs give it their own water
+  look. (Drawing it in the opaque phase is what caused the `no attachment group for terrain_translucent`
+  crash in earlier builds.)
 - Iris only supports the OpenGL backend, so this mode is OpenGL only.
 - On 26.2, LODs are drawn as normal and are not shader-pack aware.
 
@@ -48,16 +51,34 @@ mechanism Iris offers every mod.
 
 Like Distant Horizons, a single **Quality** setting picks everything at once:
 
-| Preset | LOD distance | Full-detail radius | Vertical detail | Block texture | Shading |
-| --- | --- | --- | --- | --- | --- |
-| Low | 64 chunks | 96 blocks | 4 | off | off |
-| Medium | 128 chunks | 160 blocks | 8 | 60% | 60% |
-| High | 256 chunks | 256 blocks | 12 | 100% | 100% |
-| Extreme | 512 chunks | 384 blocks | 20 | 100% | 100% |
+| Preset | LOD distance | Full-detail radius | Vertical quality | Drop-off | Horizontal res. | Block texture | Shading |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Low | 64 chunks | 96 blocks | Low | Low | 2 blocks | off | off |
+| Medium | 128 chunks | 160 blocks | Medium | Medium | 1 block | 60% | 60% |
+| High | 256 chunks | 256 blocks | High | High | 1 block | 100% | 100% |
+| Extreme | 512 chunks | 384 blocks | Extreme | Extreme | 1 block | 100% | 100% |
 | Auto (default) | tuned for your device (see the profiles below) | | | | |
 
 Changing one of those settings afterwards marks the preset **(custom)**. Clicking the preset button again
 resets it. You can also use `/farview preset <low|medium|high|extreme|auto>`.
+
+## Detail settings (like Distant Horizons)
+
+Each of these follows the preset until you change it. In the menu, the first position, **Preset (...)**, shows
+what the current preset picks.
+
+- **Vertical quality:** how many separate layers each LOD column keeps (overhangs, caves, floating islands):
+  Heightmap (surface only), Low (4), Medium (8), High (12), Extreme (20), Pixel art (32 at every distance).
+  Coarser levels keep fewer, except Pixel art. The full detail is always stored, and this is applied when
+  meshing, so changing it never needs a regeneration. Heightmap still keeps water separate from the
+  sea floor, so water stays see-through.
+- **Detail drop-off:** how fast detail falls off with distance: Lowest, Low, Medium, High, Extreme. Each
+  coarser level starts 1.5×, 1.75×, 2×, 2.4× or 2.9× further out than the one before it.
+- **Horizontal resolution:** the finest LOD detail: one column per 1, 2, 4, 8 or 16 blocks. LOD levels
+  are powers of two, so there is 4 rather than 5 blocks.
+
+Switching between detail levels uses a small margin (a node splits at the threshold and merges back
+15% further out), so terrain does not pop back and forth as you walk along the boundary.
 
 ## Looks
 
@@ -71,6 +92,11 @@ resets it. You can also use `/farview preset <low|medium|high|extreme|auto>`.
   underwater cliffs show through, like Voxy and Distant Horizons. The opacity can be adjusted. The sea
   floor is meshed with the same greedy merging as land, and water faces are only made where water meets
   air, so oceans stay cheap.
+- **Water colour:** LOD water uses the real water texture's colour and transparency (from your resource
+  pack) times the biome water colour, like vanilla. It is drawn just before the real water, so the two
+  blend. Generated sea floors get darker with depth, like real ones.
+- **No flicker:** the block texture is computed from whole-block positions on each face with full
+  precision, and it fades out before blocks get smaller than a pixel.
 
 ## Settings menu
 
@@ -82,8 +108,9 @@ Open it any of these ways:
 
 Settings are split into tabs, like Distant Horizons' menu:
 
-- **Graphics:** quality preset, on/off, LOD distance, full-detail radius, vertical detail, block texture,
-  shading, transparent water, water opacity, fog, cave culling
+- **Graphics:** quality preset, on/off, LOD distance, full-detail radius, vertical quality, detail
+  drop-off, horizontal resolution, block texture, shading, transparent water, water opacity, fog, cave
+  culling
 - **Generation:** unexplored-terrain generator, fake trees, delete stored LODs
 - **Performance:** worker threads, upload per frame, GPU memory cap, pause threshold, GPU multi-draw
 
@@ -103,7 +130,7 @@ applies the changes immediately, and **Cancel** throws them away.
 - **Real terrain:** every chunk the client loads, or unloads after you edit it, is turned into columns.
   Those columns replace generated data, and changes propagate up to all coarser levels.
 - **Storage:** compressed region files under `.minecraft/farview/<world>/<dimension>/`, so revisiting a
-  world is instant.
+  world is instant. LODs saved by older FarView builds are rebuilt once (the format changed).
 - **Meshing:** a greedy mesher merges flat tops into big rectangles. Hidden side faces are dropped, and
   short skirts hide cracks between levels. Underground air pockets are filled so caves cost no
   triangles. Meshing takes about 0.15 ms per node per thread.
@@ -140,7 +167,7 @@ applies the changes immediately, and **Cancel** throws them away.
 | `lodTexture` | preset | Block texture strength in percent (0 = flat colours, up to 200) |
 | `shading` | preset | Wall-foot shading strength in percent |
 | `transparentWater` | `true` | See-through LOD water |
-| `waterOpacity` | auto (70) | Water opacity in percent |
+| `waterOpacity` | auto | Water opacity in percent (auto = the water texture's own) |
 | `lodDistanceChunks` | auto | How far LODs reach |
 | `detailDistance` | auto | Blocks out to which full 1-block detail is kept; each level beyond doubles it |
 | `generator` | `true` | Generate LODs for unexplored terrain (singleplayer) |
@@ -149,7 +176,9 @@ applies the changes immediately, and **Cancel** throws them away.
 | `workerThreads` | auto | Background threads for generation and meshing |
 | `uploadBudgetKb` | auto | Max mesh upload per frame |
 | `maxGpuMemoryMb` | auto | Cap on GPU memory for LOD geometry |
-| `maxSegments` | auto | Vertical detail (segments per column at level 0) |
+| `verticalQuality` | preset | `HEIGHT_MAP`, `LOW`, `MEDIUM`, `HIGH`, `EXTREME`, `PIXEL_ART` |
+| `dropoff` | preset | `LOWEST`, `LOW`, `MEDIUM`, `HIGH`, `EXTREME` |
+| `horizontalResolution` | preset | Finest detail in blocks: 1, 2, 4, 8 or 16 |
 | `extendFog` | `true` | Move fog out to the LOD edge |
 | `throttleFrameMs` | auto | Pause background work while frames are slower than this |
 | `allowIndirectDraw` | `true` | Use GPU multi-draw-indirect when supported |

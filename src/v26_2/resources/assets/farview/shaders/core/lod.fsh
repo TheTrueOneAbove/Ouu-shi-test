@@ -1,5 +1,8 @@
 #version 330
 
+// Phones (GLES via translation layers) may default to medium precision; LOD coordinates need full floats.
+precision highp float;
+precision highp int;
 layout(std140) uniform Projection {
     mat4 ProjMat;
 };
@@ -30,6 +33,7 @@ flat in vec4 vColor;
 in vec3 vRel;
 in vec3 vTex;
 flat in vec2 vInfo;
+flat in ivec2 vBase;
 
 out vec4 fragColor;
 
@@ -62,10 +66,13 @@ void main() {
         vec2 t = vTex.xy;
         vec2 fw = fwidth(t);
         float px = max(fw.x, fw.y);
-        float block = hash(ivec2(floor(t + 0.001)) + ivec2(int(vInfo.y) * 7919, 0));
-        float fine = hash(ivec2(floor(t * 4.0 + 0.001)));
-        float n = block * (1.0 - smoothstep(0.4, 1.2, px)) * 0.16
-                + fine * (1.0 - smoothstep(0.08, 0.3, px)) * 0.10;
+        ivec2 cell = vBase + ivec2(floor(t + 0.001));
+        float block = hash(cell + ivec2(int(vInfo.y) * 7919, 0));
+        float fine = hash(vBase * 4 + ivec2(floor(t * 4.0 + 0.001)));
+        // Fade each layer out while its cells are still several pixels wide, so it never aliases
+        // (no shimmering or crawling while you move).
+        float n = block * (1.0 - smoothstep(0.15, 0.45, px)) * 0.16
+                + fine * (1.0 - smoothstep(0.04, 0.11, px)) * 0.10;
         rgb *= 1.0 + n * strength;
     }
 

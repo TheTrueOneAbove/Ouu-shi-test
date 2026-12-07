@@ -45,6 +45,7 @@ public final class FarViewScreen extends Screen {
 
 	@Override
 	protected void init() {
+		cfg.resolve(DeviceProfile.get()); // so "Preset (...)" labels show what the current preset picks
 		int cx = this.width / 2;
 		int top = 30;
 
@@ -81,9 +82,17 @@ public final class FarViewScreen extends Screen {
 				opts.add(slider("Full-detail radius", 64, 1024, 32, true, "blocks",
 					() -> cfg.detailDistance, v -> cfg.detailDistance = v,
 					"Distance with 1-block detail. Detail halves each time this distance doubles."));
-				opts.add(slider("Vertical detail", 2, 32, 1, true, "layers",
-					() -> cfg.maxSegments, v -> cfg.maxSegments = v,
-					"Overhangs, caves and floating terrain kept per column. Lower is faster."));
+				opts.add(choice("Vertical quality", FarViewConfig.VerticalQuality.values(), cfg.rVertical,
+					v -> v.label, cfg.verticalQuality, v -> cfg.verticalQuality = v,
+					"Layers kept per column (overhangs, caves, floating islands). Heightmap = only the surface, "
+						+ "Pixel art = every layer at every distance. Lower is faster."));
+				opts.add(choice("Detail drop-off", FarViewConfig.Dropoff.values(), cfg.rDropoff,
+					v -> v.label, cfg.dropoff, v -> cfg.dropoff = v,
+					"How quickly LOD detail falls off with distance. Higher keeps fine detail further out, but costs more."));
+				opts.add(choice("Horizontal resolution", HRES, hresLabel(1 << cfg.rMinLevel),
+					v -> v, cfg.horizontalResolution > 0 ? hresLabel(cfg.horizontalResolution) : "",
+					v -> cfg.horizontalResolution = v.isEmpty() ? -1 : Integer.parseInt(v.split(" ")[0]),
+					"Finest LOD detail: one LOD column per 1, 2, 4, 8 or 16 blocks. Larger is faster and uses less memory."));
 				opts.add(slider("Block texture", 0, 200, 10, true, "%",
 					() -> cfg.lodTexture, v -> cfg.lodTexture = v,
 					"Per-block colour variation, like a blurred block texture. Costs almost nothing. 0 = flat colours."));
@@ -94,7 +103,7 @@ public final class FarViewScreen extends Screen {
 					"See the sea floor through LOD water, like real water."));
 				opts.add(slider("Water opacity", 10, 100, 5, true, "%",
 					() -> cfg.waterOpacity, v -> cfg.waterOpacity = v,
-					"How see-through LOD water is. Auto = 70%."));
+					"How see-through LOD water is. Auto matches the real water texture (resource packs included)."));
 				opts.add(toggle("Extend fog to LOD edge", cfg.extendFog, v -> cfg.extendFog = v,
 					"Moves the distance fog out to the end of the LODs."));
 				opts.add(toggle("Cave culling", cfg.caveCulling, v -> cfg.caveCulling = v,
@@ -182,7 +191,9 @@ public final class FarViewScreen extends Screen {
 		to.workerThreads = from.workerThreads;
 		to.uploadBudgetKb = from.uploadBudgetKb;
 		to.maxGpuMemoryMb = from.maxGpuMemoryMb;
-		to.maxSegments = from.maxSegments;
+		to.verticalQuality = from.verticalQuality;
+		to.dropoff = from.dropoff;
+		to.horizontalResolution = from.horizontalResolution;
 		to.extendFog = from.extendFog;
 		to.throttleFrameMs = from.throttleFrameMs;
 		to.allowIndirectDraw = from.allowIndirectDraw;
@@ -219,6 +230,34 @@ public final class FarViewScreen extends Screen {
 	// ------------------------------------------------------------------------------------------------
 	// Widgets
 	// ------------------------------------------------------------------------------------------------
+
+	private static final String[] HRES = {"1 block", "2 blocks", "4 blocks", "8 blocks", "16 blocks"};
+
+	private static String hresLabel(int blocks) {
+		return blocks + (blocks == 1 ? " block" : " blocks");
+	}
+
+	/**
+	 * Button that cycles "Preset (current)" -> each value -> back. {@code stored} is the saved value ("" =
+	 * follow the preset); enum values are saved by name, strings as-is.
+	 */
+	private <T> AbstractWidget choice(String name, T[] values, T effective, java.util.function.Function<T, String> label,
+									  String stored, java.util.function.Consumer<String> set, String tip) {
+		int idx = -1;
+		for (int i = 0; i < values.length; i++) if (key(values[i]).equalsIgnoreCase(stored) || (!stored.isEmpty() && label.apply(values[i]).equalsIgnoreCase(stored))) idx = i;
+		String text = idx < 0 ? "Preset (" + label.apply(effective) + ")" : label.apply(values[idx]);
+		int cur = idx;
+		Button b = Button.builder(Component.literal(name + ": " + text), btn -> {
+			int next = cur + 1;
+			set.accept(next >= values.length ? "" : key(values[next]));
+			rebuildWidgets();
+		}).tooltip(Tooltip.create(Component.literal(tip))).build();
+		return b;
+	}
+
+	private static String key(Object v) {
+		return v instanceof Enum<?> e ? e.name() : v.toString();
+	}
 
 	private interface BoolSetter {
 		void set(boolean v);

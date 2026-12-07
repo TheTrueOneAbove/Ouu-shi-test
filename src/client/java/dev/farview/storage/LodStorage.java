@@ -26,7 +26,8 @@ import java.util.zip.InflaterInputStream;
  */
 public final class LodStorage {
 	private static final int MAGIC = 0x46565231; // "FVR1"
-	private static final int VERSION = 1;
+	/** 2: water colour from the water texture, sea-floor light, full vertical detail stored. */
+	private static final int VERSION = 2;
 	private static final int REGION = 8;
 	private static final int ENTRIES = REGION * REGION;
 	private static final int HEADER = 8 + ENTRIES * 8;
