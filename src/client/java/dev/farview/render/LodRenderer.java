@@ -120,7 +120,7 @@ public final class LodRenderer {
 		// Adaptive quality trims the detail distance, but never below ~6 chunks: the zone around you always keeps the
 		// resolution you picked.
 		double detail = cfg.rDetailDistance / zoom;
-		detail = Math.max(detail * Math.round(quality * 20) / 20.0, Math.min(detail, 96.0));
+		detail = Math.max(detail * quality, Math.min(detail, 96.0));
 		clipRadius = Math.max(0, (mc.options.getEffectiveRenderDistance() - 1) * 16);
 		growth = cfg.rDropoff.growth;
 		minLevel = cfg.rMinLevel;
@@ -131,7 +131,7 @@ public final class LodRenderer {
 		// memory changed. Otherwise last frame's list is still right, which saves walking thousands of nodes per frame.
 		long epoch = world.epoch.get() * 31 + renderEpoch;
 		double mdx = camX - selX, mdy = camY - selY, mdz = camZ - selZ;
-		boolean reselect = epoch != selEpoch || mdx * mdx + mdy * mdy + mdz * mdz >= 4.0 || detail != selDetail
+		boolean reselect = epoch != selEpoch || mdx * mdx + mdy * mdy + mdz * mdz >= 16.0 || detail != selDetail
 			|| lodRadius != selRadius || clipRadius != selClip || zoom != selZoom || borderOn != selBorder
 			|| (zoom < 0.85 && Math.abs(fwdX - selFx) + Math.abs(fwdZ - selFz) > 0.05);
 		if (reselect) {
@@ -246,15 +246,17 @@ public final class LodRenderer {
 			quality = 1.0;
 			return;
 		}
-		if (++govFrames < 6) return;
+		// Slow and with a dead band: with vsync, frame times snap to multiples of the refresh interval, and changing the
+		// detail every few frames would itself cause stutter (every change re-selects and reloads many nodes).
+		if (++govFrames < 45) return;
 		govFrames = 0;
 		double target = 1000.0 / Math.max(20, cfg.targetFps);
 		double ft = FarView.frameTimeMs();
 		double qr = (double) statQuads / Math.max(1, cfg.rQuadBudget);
 		double s = quality;
-		if (ft > target * 1.1 || qr > 1.0) s -= Math.min(0.08, 0.02 * Math.max(ft / target, qr));
-		else if (ft < target * 0.9 && qr < 0.85) s += 0.01;
-		quality = Math.clamp(s, 0.3, 1.0);
+		if (ft > target * 1.3 || qr > 1.15) s -= 0.1;
+		else if (ft < target * 1.05 && qr < 0.8) s += 0.05;
+		quality = Math.clamp(Math.round(s * 10) / 10.0, 0.3, 1.0);
 	}
 
 	private long selEpoch = -1, renderEpoch;
@@ -331,8 +333,11 @@ public final class LodRenderer {
 		uploadQueue.sort((a, b) -> Double.compare(
 			horizDist(a.level, a.x, a.z) / a.span(), horizDist(b.level, b.x, b.z) / b.span()));
 		long budget = cfg.rUploadBudget, spent = 0;
+		// Also a time cap: with vsync a single slow frame is a visible stutter, so uploads never take more than ~1.5 ms.
+		long deadline = System.nanoTime() + 1_500_000L;
 		int i = 0;
 		for (; i < uploadQueue.size(); i++) {
+			if (spent > 0 && System.nanoTime() > deadline) break;
 			LodNode n = uploadQueue.get(i);
 			Mesh m;
 			synchronized (n) {
