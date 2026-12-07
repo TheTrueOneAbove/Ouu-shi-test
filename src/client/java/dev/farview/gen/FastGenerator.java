@@ -137,7 +137,7 @@ public final class FastGenerator {
 
 		if (underwater) {
 			int water = color(defaultFluid, table, biome, wx, wz);
-			out[n++] = Seg.make(seaLevel - 1, top + 1, water, 15, fluidLight(), matOf(defaultFluid, table), false);
+			out[n++] = Seg.make(seaLevel - 1, top + 1, water, 15, fluidLight(), matOf(defaultFluid, table), false, fluidTex(table));
 		} else if (trees && slope < 1.0f) {
 			long tree = tree(biome, top, wx, wz, table, s);
 			if (tree != 0) out[n++] = tree;
@@ -146,13 +146,19 @@ public final class FastGenerator {
 		// Under water, sky light fades one level per block of depth, as in vanilla, so deep sea floors are
 		// dark and the water above them looks deep blue like the real ocean next to it.
 		int sky = underwater ? Math.max(0, 15 - (seaLevel - 1 - top)) : (lit ? 15 : 12);
-		if (capRgb != bodyRgb && top > minY) {
-			out[n++] = Seg.make(top, top, capRgb, sky, 0, Seg.MAT_SOLID, true);
-			out[n++] = Seg.make(top - 1, minY, bodyRgb, sky, 0, Seg.MAT_SOLID, false);
+		int capTex = table.tex(cap), bodyTex = table.tex(body);
+		if ((capRgb != bodyRgb || capTex != bodyTex) && top > minY) {
+			out[n++] = Seg.make(top, top, capRgb, sky, 0, Seg.MAT_SOLID, true, capTex);
+			out[n++] = Seg.make(top - 1, minY, bodyRgb, sky, 0, Seg.MAT_SOLID, false, bodyTex);
 		} else {
-			out[n++] = Seg.make(top, minY, capRgb, sky, 0, Seg.MAT_SOLID, false);
+			out[n++] = Seg.make(top, minY, capRgb, sky, 0, Seg.MAT_SOLID, false, capTex);
 		}
 		return java.util.Arrays.copyOf(out, n);
+	}
+
+	private int fluidTex(BlockColors.Table table) {
+		int t = table.tex(defaultFluid);
+		return t != 0 ? t : (defaultFluid.getFluidState().isEmpty() ? 0 : BlockColors.appearanceOf(net.minecraft.world.level.block.Blocks.WATER));
 	}
 
 	private int fluidLight() {
@@ -229,7 +235,7 @@ public final class FastGenerator {
 		if (s < 8 && cover == 0) return 0;
 		int height = minH + (int) (Math.floorMod(hash(wx * 7, wz * 13), maxH - minH + 1));
 		int rgb = color(leaves, table, biome, wx, wz);
-		return Seg.make(top + height, top + 1, rgb, 15, 0, Seg.MAT_LEAVES, false);
+		return Seg.make(top + height, top + 1, rgb, 15, 0, Seg.MAT_LEAVES, false, table.tex(leaves));
 	}
 
 	private void generateColumns(NodeData.Builder b, NodeData existing, int baseX, int baseZ, int s, int k, int g,
@@ -256,20 +262,23 @@ public final class FastGenerator {
 		int maxY = minY + level.getHeight() - 1;
 		long[] out = new long[32];
 		int n = 0;
-		int runTop = Integer.MIN_VALUE, runInfo = 0;
+		int runTop = Integer.MIN_VALUE, runInfo = 0, runTex = 0;
 		for (int y = maxY; y >= minY - 1 && n < out.length; y--) {
-			int info = y >= minY ? table.info(column.getBlock(y)) : 0;
+			BlockState st = y >= minY ? column.getBlock(y) : null;
+			int info = st != null ? table.info(st) : 0;
 			boolean solid = BlockColors.renderable(info);
 			if (solid && runTop == Integer.MIN_VALUE) {
 				runTop = y;
 				runInfo = info;
+				runTex = table.tex(st);
 			} else if ((!solid || BlockColors.material(info) != BlockColors.material(runInfo)) && runTop != Integer.MIN_VALUE) {
 				Holder<Biome> biome = biomes.get(wx >> 2, runTop >> 2, wz >> 2);
 				int rgb = BiomeTint.color(runInfo, biome, wx, wz);
 				int mat = BlockColors.material(runInfo);
-				out[n++] = Seg.make(runTop, y + 1, rgb, 0, mat == Seg.MAT_LAVA ? 15 : 0, mat, false);
+				out[n++] = Seg.make(runTop, y + 1, rgb, 0, mat == Seg.MAT_LAVA ? 15 : 0, mat, false, runTex);
 				runTop = solid ? y : Integer.MIN_VALUE;
 				runInfo = info;
+				runTex = st != null ? table.tex(st) : 0;
 			}
 		}
 		return java.util.Arrays.copyOf(out, n);

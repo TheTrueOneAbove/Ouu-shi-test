@@ -100,7 +100,7 @@ public final class Columns {
 	}
 
 	private static int emitSolid(long[] out, int on, long topSeg, long body, int top, int bottom, int sky, int blk) {
-		if (body != 0 && Seg.rgb(body) != Seg.rgb(topSeg) && top > bottom) {
+		if (body != 0 && (Seg.rgb(body) != Seg.rgb(topSeg) || Seg.tex(body) != Seg.tex(topSeg)) && top > bottom) {
 			out[on++] = Seg.withLight(Seg.withCap(Seg.withRange(topSeg, top, top), true), sky, blk);
 			out[on++] = Seg.withLight(Seg.withCap(Seg.withRange(body, top - 1, bottom), false), sky, blk);
 		} else {

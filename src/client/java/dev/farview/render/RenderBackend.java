@@ -56,6 +56,9 @@ public interface RenderBackend {
 	 */
 	default boolean waterInTranslucentPhase() { return false; }
 
+	/** Replace the block texture lookup table (ARGB texels, row-major), see BlockColors. Render thread. */
+	default void uploadSpriteTable(int[] argb, int width, int height) {}
+
 	void draw(Object pass, Batch[] batches, int batchCount, int[] commands, int phase);
 
 	void close();

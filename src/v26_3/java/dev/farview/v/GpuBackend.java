@@ -48,6 +48,8 @@ public final class GpuBackend implements RenderBackend {
 		.withUniform("Projection", UniformType.UNIFORM_BUFFER)
 		.withUniform("Fog", UniformType.UNIFORM_BUFFER)
 		.withUniform("FarViewFrame", UniformType.UNIFORM_BUFFER)
+		.withUniform("Sampler0", UniformType.COMBINED_IMAGE_SAMPLER)
+		.withUniform("LodSprites", UniformType.COMBINED_IMAGE_SAMPLER)
 		.build();
 
 	public static final RenderPipeline LOD = pipeline("pipeline/lod", false, false);
@@ -160,7 +162,13 @@ public final class GpuBackend implements RenderBackend {
 			var cfg = FarView.config();
 			expander.waterAlpha = cfg.rTransparentWater ? Math.round(cfg.waterAlpha() * 255) : 255;
 		}
-		boolean changed = want != irisMode;
+		boolean idChanged = false;
+		if (want) {
+			int water = IrisCompat.blockId(net.minecraft.world.level.block.Blocks.WATER.defaultBlockState());
+			idChanged = water != expander.waterEntity;
+			expander.waterEntity = water;
+		}
+		boolean changed = want != irisMode || (want && idChanged);
 		irisMode = want;
 		return changed;
 	}
@@ -327,6 +335,7 @@ public final class GpuBackend implements RenderBackend {
 			GpuBufferSlice fog = RenderSystem.getShaderFog();
 			if (projection != null) pass.setUniform("Projection", projection);
 			if (fog != null) pass.setUniform("Fog", fog);
+			bindTextures(pass);
 			GpuBufferSlice whole = arena.slice(0, arena.size());
 			for (int b = 0; b < batchCount; b++) {
 				Batch batch = batches[b];
@@ -360,8 +369,35 @@ public final class GpuBackend implements RenderBackend {
 		}
 	}
 
+	private com.mojang.renderpearl.api.textures.@Nullable GpuTexture spriteTex;
+	private com.mojang.renderpearl.api.textures.@Nullable GpuTextureView spriteView;
+
+	@Override
+	public void uploadSpriteTable(int[] argb, int width, int height) {
+		if (spriteTex == null) {
+			spriteTex = device.createTexture(() -> "FarView block textures",
+				com.mojang.renderpearl.api.textures.GpuTexture.USAGE_TEXTURE_BINDING | com.mojang.renderpearl.api.textures.GpuTexture.USAGE_COPY_DST,
+				GpuFormat.RGBA8_UNORM, width, height, 1, 1);
+			spriteView = device.createTextureView(spriteTex);
+		}
+		try (com.mojang.blaze3d.platform.NativeImage img = new com.mojang.blaze3d.platform.NativeImage(width, height, false)) {
+			for (int y = 0; y < height; y++) for (int x = 0; x < width; x++) img.setPixel(x, y, argb[y * width + x]);
+			device.createCommandEncoder().writeToTexture(spriteTex, img);
+		}
+	}
+
+	private void bindTextures(RenderPass pass) {
+		var atlas = Minecraft.getInstance().getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).getTextureView();
+		pass.setUniform("Sampler0", atlas, RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST, true));
+		var sprites = spriteView != null ? spriteView : atlas;
+		pass.setUniform("LodSprites", sprites, RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
+	}
+
 	@Override
 	public void close() {
+		if (spriteTex != null) spriteTex.close();
+		spriteTex = null;
+		spriteView = null;
 		if (arena != null) arena.close();
 		if (uniforms != null) uniforms.close();
 		if (commands != null) commands.close();

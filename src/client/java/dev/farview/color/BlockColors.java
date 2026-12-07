@@ -42,7 +42,13 @@ public final class BlockColors {
 
 	private BlockColors() {}
 
-	public record Table(int[] info, byte[] emission) {
+	public record Table(int[] info, byte[] emission, short[] tex) {
+		/** Texture (block appearance) id for {@link Seg}: 0 = none. */
+		public int tex(BlockState state) {
+			int id = Block.getId(state);
+			return id >= 0 && id < tex.length ? tex[id] : 0;
+		}
+
 		public int info(BlockState state) {
 			int id = Block.getId(state);
 			return id >= 0 && id < info.length ? info[id] : 0;
@@ -79,7 +85,11 @@ public final class BlockColors {
 		int n = Block.BLOCK_STATE_REGISTRY.size();
 		int[] info = new int[n];
 		byte[] emission = new byte[n];
+		short[] tex = new short[n];
+		int[] sprites = new int[SPRITE_TABLE_W * SPRITE_TABLE_H];
 		Map<TextureAtlasSprite, Integer> spriteAvg = new HashMap<>();
+		buildAppearances(mc, models, sprites, spriteAvg);
+		int waterApp = appearanceOf(Blocks.WATER);
 		net.minecraft.client.color.block.BlockColors blockColors = mc.getBlockColors();
 		RandomSource random = RandomSource.create(42L);
 		List<BlockStateModelPart> parts = new ArrayList<>();
@@ -90,11 +100,104 @@ public final class BlockColors {
 			try {
 				emission[id] = (byte) Math.min(15, state.getLightEmission());
 				info[id] = classify(state, models, blockColors, random, parts, spriteAvg);
+				if (renderable(info[id])) tex[id] = (short) (material(info[id]) == Seg.MAT_WATER ? waterApp : appearanceOf(state.getBlock()));
 			} catch (Throwable t) {
 				info[id] = 0;
 			}
 		}
-		return new Table(info, emission);
+		spriteTable = sprites;
+		spriteTableVersion++;
+		return new Table(info, emission, tex);
+	}
+
+	// ------------------------------------------------------------------------------------------------
+	// Block textures for LODs
+	// ------------------------------------------------------------------------------------------------
+
+	/**
+	 * GPU lookup table, one column per block appearance id, ARGB texels:
+	 * rows 0/1 top sprite UV min/max, 2/3 side, 4/5 bottom (16-bit u and v packed as R+G, B+A),
+	 * rows 6/7/8 average colour of the top/side/bottom sprite with A = 255 when that face is biome tinted.
+	 */
+	public static final int SPRITE_TABLE_W = Seg.MAX_TEX + 1, SPRITE_TABLE_H = 9;
+	public static volatile int[] spriteTable;
+	public static volatile int spriteTableVersion;
+
+	/**
+	 * Appearance id of a block: its registry id + 1, so ids stored in LOD files stay valid between sessions
+	 * with the same mods (see {@link #paletteHash}). 0 when it does not fit.
+	 */
+	public static int appearanceOf(Block block) {
+		int id = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getId(block) + 1;
+		return id > 0 && id <= Seg.MAX_TEX ? id : 0;
+	}
+
+	/** Changes whenever the block registry (and therefore appearance ids) changes. */
+	public static long paletteHash() {
+		long h = 1125899906842597L;
+		for (Block b : net.minecraft.core.registries.BuiltInRegistries.BLOCK) {
+			h = h * 31 + net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(b).toString().hashCode();
+		}
+		return h;
+	}
+
+	private static void buildAppearances(Minecraft mc, BlockStateModelSet models, int[] out, Map<TextureAtlasSprite, Integer> spriteAvg) {
+		RandomSource random = RandomSource.create(42L);
+		List<BlockStateModelPart> parts = new ArrayList<>();
+		Direction[] faces = {Direction.UP, Direction.NORTH, Direction.DOWN};
+		for (Block block : net.minecraft.core.registries.BuiltInRegistries.BLOCK) {
+			int app = appearanceOf(block);
+			if (app == 0) continue;
+			try {
+				BlockState state = block.defaultBlockState();
+				TextureAtlasSprite[] sp = new TextureAtlasSprite[3];
+				boolean[] tinted = new boolean[3];
+				if (block == Blocks.WATER || block == Blocks.LAVA) {
+					TextureAtlasSprite fluid = models.getParticleMaterial(state).sprite();
+					sp[0] = sp[1] = sp[2] = fluid;
+					tinted[0] = tinted[1] = tinted[2] = block == Blocks.WATER;
+				} else {
+					parts.clear();
+					BlockStateModel model = models.get(state);
+					if (model != null) {
+						random.setSeed(42L);
+						model.collectParts(random, parts);
+					}
+					for (int f = 0; f < 3; f++) {
+						outer:
+						for (Direction dir : new Direction[]{faces[f], null, f == 1 ? Direction.EAST : Direction.NORTH}) {
+							for (BlockStateModelPart part : parts) {
+								List<BakedQuad> quads = part.getQuads(dir);
+								if (!quads.isEmpty()) {
+									BakedQuad q = quads.getFirst();
+									sp[f] = q.materialInfo().sprite();
+									tinted[f] = q.materialInfo().tintIndex() >= 0;
+									break outer;
+								}
+							}
+						}
+						if (sp[f] == null) sp[f] = models.getParticleMaterial(state).sprite();
+					}
+				}
+				for (int f = 0; f < 3; f++) {
+					TextureAtlasSprite s = sp[f];
+					out[(2 * f) * SPRITE_TABLE_W + app] = packUv(s.getU0(), s.getV0());
+					out[(2 * f + 1) * SPRITE_TABLE_W + app] = packUv(s.getU1(), s.getV1());
+					int avg = spriteAvg.computeIfAbsent(s, BlockColors::averageColor);
+					out[(6 + f) * SPRITE_TABLE_W + app] = (tinted[f] ? 0xFF000000 : 0) | (avg & 0xFFFFFF);
+				}
+			} catch (Throwable t) {
+				// No texture for this block: it is drawn with its flat colour.
+				for (int row = 0; row < SPRITE_TABLE_H; row++) out[row * SPRITE_TABLE_W + app] = 0;
+			}
+		}
+	}
+
+	/** u and v as 16-bit fixed point, as one ARGB texel (R,G = u low/high byte; B,A = v low/high byte). */
+	private static int packUv(float u, float v) {
+		int iu = Math.clamp(Math.round(u * 65535f), 0, 65535), iv = Math.clamp(Math.round(v * 65535f), 0, 65535);
+		int r = iu & 0xFF, g = iu >>> 8, b = iv & 0xFF, a = iv >>> 8;
+		return a << 24 | r << 16 | g << 8 | b;
 	}
 
 	private static int classify(BlockState state, BlockStateModelSet models, net.minecraft.client.color.block.BlockColors blockColors,

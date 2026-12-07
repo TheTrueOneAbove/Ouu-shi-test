@@ -21,8 +21,8 @@ layout(std140) uniform Fog {
 // Per batch:
 //   LodViewMat  view rotation
 //   LodOrigin   origin relative to the camera (xyz), vanilla clip radius (w)
-//   LodParams   daylight, ambient, unused, depth push
-//   LodStyle    noise texture strength, water opacity, shading (AO) strength, unused
+//   LodParams   daylight, ambient, texture fade start (blocks per pixel), depth push
+//   LodStyle    block texture strength, water opacity, shading (AO) strength, water texture's own opacity
 layout(std140) uniform FarViewFrame {
     mat4 LodViewMat;
     vec4 LodOrigin;
@@ -30,11 +30,17 @@ layout(std140) uniform FarViewFrame {
     vec4 LodStyle;
 };
 
+uniform sampler2D Sampler0;    // block atlas (vanilla's, so resource packs and animations just work)
+uniform sampler2D LodSprites;  // per block: sprite rectangles and average colours, see BlockColors
+
 layout(location = 0) flat in vec4 vColor;
 layout(location = 1) in vec3 vRel;
 layout(location = 2) in vec3 vTex;
 layout(location = 3) flat in vec2 vInfo;
 layout(location = 4) flat in ivec2 vBase;
+layout(location = 5) flat in vec4 vSprite;
+layout(location = 6) flat in vec4 vTint;
+layout(location = 7) flat in vec4 vFar;
 
 layout(location = 0) out vec4 fragColor;
 
@@ -56,32 +62,50 @@ void main() {
     // Inside vanilla's render distance the real chunks are drawn; LODs only fill what is still missing.
     if (dot(vRel.xz, vRel.xz) < LodOrigin.w * LodOrigin.w) discard;
 #endif
-    vec3 rgb = vColor.rgb;
     float mat = vColor.a;
+    int face = int(vInfo.y);
+    vec2 t = vTex.xy;
+    vec2 fw = fwidth(t);
+    float px = max(fw.x, fw.y); // blocks per pixel
+    vec3 rgb;
+    float alpha = LodStyle.y;
 
-    // ---- Procedural block texture ----
-    // One random tone per block plus a finer 4x4 "pixel" layer, like a blurred block texture. Both fade out
-    // once a cell gets smaller than a pixel, so distant terrain never shimmers.
-    float strength = LodStyle.x * (mat == 2.0 ? 1.7 : (mat == 1.0 ? 0.35 : 1.0));
-    if (strength > 0.0) {
-        vec2 t = vTex.xy;
-        vec2 fw = fwidth(t);
-        float px = max(fw.x, fw.y);
-        ivec2 cell = vBase + ivec2(floor(t + 0.001));
-        float block = hash(cell + ivec2(int(vInfo.y) * 7919, 0));
-        float fine = hash(vBase * 4 + ivec2(floor(t * 4.0 + 0.001)));
-        // Fade each layer out while its cells are still several pixels wide, so it never aliases
-        // (no shimmering or crawling while you move).
-        float n = block * (1.0 - smoothstep(0.15, 0.45, px)) * 0.16
-                + fine * (1.0 - smoothstep(0.04, 0.11, px)) * 0.10;
-        rgb *= 1.0 + n * strength;
+    if (vTint.a > 0.5) {
+        // ---- Real block texture, one tile per block, straight from the game's atlas ----
+        vec2 f = fract(t);
+        vec2 st;
+        if (face < 2) st = f;
+        else if (face < 4) st = vec2(face == 2 ? 1.0 - f.x : f.x, 1.0 - f.y);
+        else st = vec2(face == 4 ? f.x : 1.0 - f.x, 1.0 - f.y);
+        vec2 size = vSprite.zw - vSprite.xy;
+        vec2 uv = vSprite.xy + clamp(st, vec2(0.002), vec2(0.998)) * size;
+        // Gradients from the continuous position (not the wrapped one), so mipmaps work without seams.
+        vec4 tx = textureGrad(Sampler0, uv, dFdx(t) * size, dFdy(t) * size);
+        vec3 c = tx.rgb * vTint.rgb;
+        // Leaves: see-through texels show the dark inside of the canopy, like "fast" leaves.
+        if (mat == 2.0 && tx.a < 0.5) c = vFar.rgb * 0.55;
+        // Once a block is only a few pixels big, fade to its average colour: no shimmer, no moire.
+        float fade = smoothstep(LodParams.z, LodParams.z * 3.0, px);
+        rgb = mix(c, vFar.rgb, max(fade, 1.0 - clamp(LodStyle.x, 0.0, 1.0)));
+        if (mat == 1.0) alpha = mix(clamp(tx.a * LodStyle.y / max(LodStyle.w, 0.05), 0.0, 1.0), LodStyle.y, fade);
+    } else {
+        rgb = vColor.rgb;
+        // ---- No texture known (modded block): procedural per-block tone instead ----
+        float strength = LodStyle.x * (mat == 2.0 ? 1.7 : (mat == 1.0 ? 0.35 : 1.0));
+        if (strength > 0.0) {
+            ivec2 cell = vBase + ivec2(floor(t + 0.001));
+            float block = hash(cell + ivec2(face * 7919, 0));
+            float n = block * (1.0 - smoothstep(0.15, 0.45, px)) * 0.16;
+            rgb *= 1.0 + n * strength;
+        }
     }
+    rgb *= vFar.a;
 
-    // ---- Shading: soft occlusion where a wall meets the ground in front of it ----
-    if (LodStyle.z > 0.0 && vInfo.y >= 2.0 && mat != 1.0) {
-        float reach = 2.5 * min(vInfo.x, 4.0);
+    // ---- Shading: soft contact shadow along the bottom block of a wall ----
+    if (LodStyle.z > 0.0 && face >= 2 && mat != 1.0) {
+        float reach = min(vInfo.x, 2.0);
         float ao = 1.0 - smoothstep(0.0, reach, vTex.z);
-        rgb *= 1.0 - 0.38 * LodStyle.z * ao;
+        rgb *= 1.0 - 0.22 * LodStyle.z * ao;
     }
 
     float sph = length(vRel);
@@ -91,7 +115,7 @@ void main() {
     rgb = mix(rgb, FogColor.rgb, fog * FogColor.a);
 #ifdef LOD_WATER
     // Fully fogged water turns opaque so it blends into the horizon like land.
-    fragColor = vec4(rgb, mix(LodStyle.y, 1.0, fog * FogColor.a));
+    fragColor = vec4(rgb, mix(alpha, 1.0, fog * FogColor.a));
 #else
     fragColor = vec4(rgb, 1.0);
 #endif
