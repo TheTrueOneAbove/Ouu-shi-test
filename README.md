@@ -1,10 +1,10 @@
-# FarView
+# Vantage
 
 A level-of-detail (LOD) terrain mod for **Minecraft 26.2 and 26.3** (Fabric, client side). It draws
 simplified terrain far past the vanilla render distance (up to 1024 chunks), on PC and on Android
 launchers such as DroidBridge. It is tuned for the **Snapdragon 8 Elite (Galaxy S25)**.
 
-It works with both the **OpenGL and Vulkan** backends. FarView only uses Minecraft's own GPU API, so
+It works with both the **OpenGL and Vulkan** backends. Vantage only uses Minecraft's own GPU API, so
 whichever backend you pick in the video settings, the mod's LODs use it too.
 
 ## Install
@@ -15,32 +15,32 @@ whichever backend you pick in the video settings, the mod's LODs use it too.
    - `farview-<version>+mc26.2.jar` for 26.2
 3. Java 25 is required (the same as the game itself).
 
-Do not run FarView alongside Distant Horizons or Voxy; they draw the same thing. For shader packs, add
+Do not run Vantage alongside Distant Horizons or Voxy; they draw the same thing. For shader packs, add
 Iris (26.3); see below.
 
 ### Compatibility
 
-FarView hooks the *call* that draws opaque terrain, not the vanilla terrain renderer itself. That means
+Vantage hooks the *call* that draws opaque terrain, not the vanilla terrain renderer itself. That means
 it also works when **Sodium** (or another mod) replaces the terrain renderer. Its fog change runs before
 Sodium reads the fog, so real chunks and LODs blend the same way. The hooks were checked against
 Sodium 0.9.4's source. The other mods in a typical mobile pack (Lithium, ImmediatelyFast, ModernFix,
 FerriteCore, EntityCulling, MoreCulling, BadOptimizations, ScalableLux, Mod Menu) don't touch the
-code FarView hooks.
+code Vantage hooks.
 
 ### Shader packs (Iris)
 
-On **26.3**, FarView works with **Iris 1.12.1** (tested against its API and source, not yet in-game). While a
-shader pack is on, FarView hands its LODs to the pack's own terrain and water programs through Iris's
+On **26.3**, Vantage works with **Iris 1.12.1** (tested against its API and source, not yet in-game). While a
+shader pack is on, Vantage hands its LODs to the pack's own terrain and water programs through Iris's
 public API (`assignPipeline`), so LODs get the pack's lighting and colours. This is the same
 mechanism Iris offers every mod.
 
 - With a pack on, LOD faces use the game's real block textures too (one tile per column, so more quads than
   without a pack), including the animated water texture, and the pack's water id. Near leaves stay flat.
 - LOD geometry is converted to the standard terrain vertex layout while a pack is active, about 13× larger
-  per quad. FarView rebuilds the LODs automatically when you turn a pack on or off, and lets them use up to
+  per quad. Vantage rebuilds the LODs automatically when you turn a pack on or off, and lets them use up to
   3× the normal GPU memory cap.
 - How good it looks depends on the pack. Packs built for Distant Horizons or Voxy use those mods' own
-  dedicated programs (`dh_terrain`, Voxy's patches), which FarView cannot provide. Many packs also fade
+  dedicated programs (`dh_terrain`, Voxy's patches), which Vantage cannot provide. Many packs also fade
   everything out at the vanilla render distance (`far`), which can hide distant LODs.
 - LODs cast shadows into the pack's shadow map (through Iris' shadow callback and the pack's own shadow
   program). Only LODs outside the real chunks are drawn there, so there is no double shadowing; they are
@@ -65,7 +65,7 @@ Like Distant Horizons, a single **Quality** setting picks everything at once:
 | Auto (default) | tuned for your device (see the profiles below) | | | | |
 
 Changing one of those settings afterwards marks the preset **(custom)**. Clicking the preset button again
-resets it. You can also use `/farview preset <low|medium|high|extreme|auto>`.
+resets it. You can also use `/vantage preset <low|medium|high|extreme|auto>`.
 
 ## Detail settings (like Distant Horizons)
 
@@ -126,9 +126,9 @@ Terrain you have loaded in the real world is always exact.
 
 Open it any of these ways:
 
-- **Mod Menu** → FarView → Config button
-- The **"FarView..." button** in the top-left corner of the Options screen (handy on phones)
-- `/farview config`
+- **Mod Menu** → Vantage → Config button
+- The **"Vantage..." button** in the top-left corner of the Options screen (handy on phones)
+- `/vantage config`
 
 The menu is laid out like Distant Horizons': tabs on top, a scrolling list with each option's name on the
 left and its control on the right (mouse wheel to scroll), and a description of the hovered option at the bottom.
@@ -155,8 +155,8 @@ applies the changes immediately, and **Cancel** throws them away.
   (Singleplayer only; on servers, LODs build from the chunks you receive.)
 - **Real terrain:** every chunk the client loads, or unloads after you edit it, is turned into columns.
   Those columns replace generated data, and changes propagate up to all coarser levels.
-- **Storage:** compressed region files under `.minecraft/farview/<world>/<dimension>/`, so revisiting a
-  world is instant. LODs saved by older FarView builds are rebuilt once (the format changed). Stored LODs
+- **Storage:** compressed region files under `.minecraft/vantage/<world>/<dimension>/`, so revisiting a
+  world is instant. LODs saved by older Vantage builds are rebuilt once (the format changed). Stored LODs
   refer to blocks by registry id for their textures; if your block list changes (mods added or removed),
   that dimension's LODs are rebuilt automatically.
 - **Meshing:** a greedy mesher merges flat tops into big rectangles. Hidden side faces are dropped, and
@@ -176,15 +176,15 @@ applies the changes immediately, and **Cancel** throws them away.
 
 | Command | What it does |
 | --- | --- |
-| `/farview config` | Open the settings menu |
-| `/farview` or `/farview stats` | Device profile, GPU memory, nodes drawn, draw calls, generator speed |
-| `/farview distance <chunks>` | Set the LOD distance (16–1024) |
-| `/farview preset <name>` | Pick a quality preset: low, medium, high, extreme, auto |
-| `/farview toggle` | Turn LODs on or off |
-| `/farview reload` | Reload `config/farview.json` |
-| `/farview purge` | Delete stored LODs for the current dimension and rebuild them |
+| `/vantage config` | Open the settings menu |
+| `/vantage` or `/vantage stats` | Device profile, GPU memory, nodes drawn, draw calls, generator speed |
+| `/vantage distance <chunks>` | Set the LOD distance (16–1024) |
+| `/vantage preset <name>` | Pick a quality preset: low, medium, high, extreme, auto |
+| `/vantage toggle` | Turn LODs on or off |
+| `/vantage reload` | Reload `config/vantage.json` |
+| `/vantage purge` | Delete stored LODs for the current dimension and rebuild them |
 
-## Config (`config/farview.json`)
+## Config (`config/vantage.json`)
 
 `-1` means "pick automatically for this device".
 
@@ -224,7 +224,7 @@ applies the changes immediately, and **Cancel** throws them away.
 
 ## Android / Galaxy S25 notes
 
-- FarView detects Android and the SoC (`SM8750` = Snapdragon 8 Elite) from system properties. It also
+- Vantage detects Android and the SoC (`SM8750` = Snapdragon 8 Elite) from system properties. It also
   checks the GPU name (Adreno 830, including Turnip, Zink and ANGLE driver names).
 - The S25 profile leaves the two prime Oryon cores to the game's render and server threads. It uses 3
   low-priority workers so the phone keeps sustained clocks instead of throttling from heat.
@@ -233,7 +233,7 @@ applies the changes immediately, and **Cancel** throws them away.
   vertex shader. Draws go nearest-first, which suits Adreno's tile-based renderer and LRZ. Only water is
   blended.
 - Pick **Low** (flat colours) if you want the very cheapest fragment work.
-- Under GL translation layers such as MobileGlues, GPU multi-draw is not available. FarView then draws
+- Under GL translation layers such as MobileGlues, GPU multi-draw is not available. Vantage then draws
   each node in one call and merges nodes that sit next to each other in GPU memory, to keep the number
   of draw calls low.
 - If your launcher's driver has problems with indirect draws, turn off **GPU multi-draw** (Performance tab).
@@ -254,14 +254,21 @@ Jars are written to `build/libs/`. Shared code lives in `src/client/java`. The s
 
 ## Latest changes
 
-- **Video Settings tab:** with Sodium installed, FarView has its own tab in Video Settings (Quality, Appearance, Generation, Performance pages), like Iris. The Mod Menu button and `/farview` still open the standalone menu.
+- **Video Settings tab:** with Sodium installed, Vantage has its own tab in Video Settings (Quality, Appearance, Generation, Performance pages), like Iris. The Mod Menu button and `/vantage` still open the standalone menu.
 - **Hole fix:** with a low vanilla render distance, LODs now also fill the area directly below you when you are high up (vanilla's render distance is spherical, so the terrain under you is out of its range).
 - **World border:** LODs stop at the world border (setting: Limit to World Border).
 - **Quality:** higher default detail distances for every preset, finer generation on Medium and up, faster default uploads on Snapdragon 8 Elite.
 
 ## Auto-generation, seeds, trees and thin blocks
 
-- **Auto-Generate LODs** (Quality tab, Video Settings page, `/farview autogen`): turn it off to stop all background terrain generation. You then see only saved LODs plus LODs built from chunks you load, so exploring still fills things in.
-- **Seed generator** (multiplayer): `/farview seed <seed>` makes FarView compute vanilla Overworld/Nether terrain from the server's seed, with no server help. `/farview seed clear` forgets it. This works only on servers with vanilla world generation; the End is not supported. It is an independent implementation, not code from any other mod.
+- **Auto-Generate LODs** (Quality tab, Video Settings page, `/vantage autogen`): turn it off to stop all background terrain generation. You then see only saved LODs plus LODs built from chunks you load, so exploring still fills things in.
+- **Seed generator** (multiplayer): `/vantage seed <seed>` makes Vantage compute vanilla Overworld/Nether terrain from the server's seed, with no server help. `/vantage seed clear` forgets it. This works only on servers with vanilla world generation; the End is not supported. It is an independent implementation, not code from any other mod.
 - **Trees:** generated forests now have trunks and species-shaped canopies (round oak/birch/jungle, spruce cones, flat acacia/dark oak), placed deterministically from the seed. Toggle with Fake Trees.
 - **Skip Thin Blocks:** fences, walls, bamboo, panes, ladders, doors, vines, torches, flowers and similar blocks are left out of LODs and only appear as real blocks up close.
+
+## v0.2 notes
+- Renamed to **Vantage** (internal mod id and config path stay `farview`, so existing settings carry over).
+- The only settings UI is **Video Settings -> Vantage** (Sodium). The Options-screen button, Mod Menu screen and `/vantage config` are gone.
+- Trees are now seed-driven: each chunk's tree count, species, height and position come from the biome's real tree features plus the world seed, so forests match the biome's density and species mix.
+- Frame pacing: per-frame uniform/command buffers are triple-buffered and node uploads are a single write, to cut vsync stutter.
+- Untested in-game; please report logs.

@@ -14,7 +14,7 @@ if (fabricApi == null) {
 
 version = "${project.mod_version}+mc${mcVersion}"
 group = project.maven_group
-base { archivesName = 'farview' }
+base { archivesName = 'vantage' }
 
 loom {
 	splitEnvironmentSourceSets()

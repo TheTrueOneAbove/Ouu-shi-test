@@ -84,6 +84,20 @@ public final class GpuBackend implements RenderBackend {
 	private @Nullable GpuBuffer uniforms;
 	private @Nullable GpuBuffer commands;
 	private long uniformsSize, commandsSize;
+	// Per-frame buffers are rotated through a small ring so a frame never rewrites a buffer the GPU may still be reading
+	// (which stalls the driver and shows up as stutter under vsync).
+	private static final int RING = 3;
+	private final GpuBuffer[] uRing = new GpuBuffer[RING], cRing = new GpuBuffer[RING];
+	private final long[] uRingSize = new long[RING], cRingSize = new long[RING];
+	private int ring;
+
+	private void rotateRing() {
+		uRing[ring] = uniforms; uRingSize[ring] = uniformsSize;
+		cRing[ring] = commands; cRingSize[ring] = commandsSize;
+		ring = (ring + 1) % RING;
+		uniforms = uRing[ring]; uniformsSize = uRingSize[ring];
+		commands = cRing[ring]; commandsSize = cRingSize[ring];
+	}
 	private final boolean indirect;
 
 	public GpuBackend() {
@@ -133,6 +147,7 @@ public final class GpuBackend implements RenderBackend {
 
 	@Override
 	public void prepareFrame(ByteBuffer uniformData, int batches, ByteBuffer commandData, int count) {
+		rotateRing();
 		CommandEncoder enc = device.createCommandEncoder();
 		int stride = slotStride();
 		long needU = (long) batches * stride;
@@ -251,8 +266,13 @@ public final class GpuBackend implements RenderBackend {
 		spriteTex = null;
 		spriteView = null;
 		if (arena != null) arena.close();
-		if (uniforms != null) uniforms.close();
-		if (commands != null) commands.close();
-		arena = uniforms = commands = null;
+		rotateRing();
+		for (int i = 0; i < RING; i++) {
+			if (uRing[i] != null) uRing[i].close();
+			if (cRing[i] != null) cRing[i].close();
+			uRing[i] = cRing[i] = null;
+		}
+		uniforms = commands = null;
+		arena = null;
 	}
 }
