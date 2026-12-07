@@ -113,6 +113,9 @@ public final class SodiumConfig implements ConfigEntryPoint {
 			group(
 				boolOpt("thin", "Skip Thin Blocks", "Leaves fences, bamboo, panes, ladders, doors and similar blocks out of "
 					+ "LODs; they only show as real blocks up close.", true, () -> cfg().skipThinBlocks, v -> cfg().skipThinBlocks = v),
+				boolOpt("autoseed", "Fetch Server Seed", "On servers, asks the server for its seed with /seed (once) so LODs can "
+					+ "generate far beyond what you have loaded. Needs permission to run /seed.", true,
+					() -> cfg().autoSeed, v -> cfg().autoSeed = v),
 				boolOpt("border", "Limit to World Border", "LODs never extend past the world border.", true,
 					() -> cfg().limitToWorldBorder, v -> cfg().limitToWorldBorder = v),
 				boolOpt("trees", "Fake Trees", "Adds simplified tree canopies to generated forests.", true,

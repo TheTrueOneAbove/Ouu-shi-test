@@ -272,3 +272,9 @@ Jars are written to `build/libs/`. Shared code lives in `src/client/java`. The s
 - Trees are now seed-driven: each chunk's tree count, species, height and position come from the biome's real tree features plus the world seed, so forests match the biome's density and species mix.
 - Frame pacing: per-frame uniform/command buffers are triple-buffered and node uploads are a single write, to cut vsync stutter.
 - Untested in-game; please report logs.
+
+## Servers
+On a multiplayer server Vantage asks for the world seed once with `/seed` (toggle: *Fetch Server Seed*; the reply is hidden from chat) and then generates LODs from it like singleplayer. If you can't run `/seed`, set it with `/vantage seed <seed>`; otherwise LODs come from chunks you load.
+
+## 1.20.1 Forge
+Not included yet: the Forge toolchain (maven.minecraftforge.net) is unreachable from the build environment, so a Forge build can't be compiled or remapped here. `reference-mods/` holds the Embeddium and Oculus 1.20.1 jars for that port.

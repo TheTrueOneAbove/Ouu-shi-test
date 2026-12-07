@@ -29,6 +29,7 @@ public final class FarViewConfig {
 	/** Frame rate the adaptive quality aims for. */
 	public int targetFps = 60;
 	/** Leave fences, bamboo, panes, ladders and other thin blocks out of LODs. */
+	public boolean autoSeed = true;
 	public boolean skipThinBlocks = true;
 	/** Seeds for multiplayer servers (key = server address), set with /farview seed. Lets LODs generate without a server. */
 	public java.util.Map<String, Long> serverSeeds = new java.util.HashMap<>();
