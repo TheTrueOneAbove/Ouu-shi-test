@@ -8,7 +8,8 @@
   "environment": "client",
   "entrypoints": {
     "client": ["dev.farview.client.FarViewClient"],
-    "modmenu": ["dev.farview.client.ModMenuIntegration"]
+    "modmenu": ["dev.farview.client.ModMenuIntegration"],
+    "sodium:config_api_user": ["dev.farview.client.SodiumConfig"]
   },
   "mixins": [
     { "config": "farview.mixins.json", "environment": "client" },

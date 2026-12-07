@@ -1,0 +1,189 @@
+package dev.farview.client;
+
+import dev.farview.FarView;
+import dev.farview.config.FarViewConfig;
+import dev.farview.config.FarViewConfig.Dropoff;
+import dev.farview.config.FarViewConfig.GenDetail;
+import dev.farview.config.FarViewConfig.Quality;
+import dev.farview.config.FarViewConfig.VerticalQuality;
+import java.util.function.Consumer;
+import java.util.function.Function;
+import java.util.function.Supplier;
+import net.caffeinemc.mods.sodium.api.config.ConfigEntryPoint;
+import net.caffeinemc.mods.sodium.api.config.StorageEventHandler;
+import net.caffeinemc.mods.sodium.api.config.option.ControlValueFormatter;
+import net.caffeinemc.mods.sodium.api.config.option.OptionImpact;
+import net.caffeinemc.mods.sodium.api.config.option.Range;
+import net.caffeinemc.mods.sodium.api.config.structure.BooleanOptionBuilder;
+import net.caffeinemc.mods.sodium.api.config.structure.ConfigBuilder;
+import net.caffeinemc.mods.sodium.api.config.structure.EnumOptionBuilder;
+import net.caffeinemc.mods.sodium.api.config.structure.IntegerOptionBuilder;
+import net.caffeinemc.mods.sodium.api.config.structure.ModOptionsBuilder;
+import net.caffeinemc.mods.sodium.api.config.structure.OptionBuilder;
+import net.caffeinemc.mods.sodium.api.config.structure.OptionGroupBuilder;
+import net.caffeinemc.mods.sodium.api.config.structure.OptionPageBuilder;
+import net.caffeinemc.mods.sodium.api.config.structure.StatefulOptionBuilder;
+import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
+
+/**
+ * FarView's tab in Video Settings (Sodium's settings screen), next to Iris and the rest. Only Sodium loads this
+ * class (through the "sodium:config_api_user" entrypoint), so FarView still runs without Sodium.
+ */
+public final class SodiumConfig implements ConfigEntryPoint {
+	/** Horizontal resolution choices. */
+	public enum Res {
+		ONE(1, "1 block"), TWO(2, "2 blocks"), FOUR(4, "4 blocks"), EIGHT(8, "8 blocks"), SIXTEEN(16, "16 blocks");
+
+		final int blocks;
+		final String label;
+
+		Res(int blocks, String label) {
+			this.blocks = blocks;
+			this.label = label;
+		}
+	}
+
+	private static final StorageEventHandler SAVE = () -> {
+		FarView.config().save();
+		FarView.reloadConfig();
+	};
+
+	private static FarViewConfig cfg() { return FarView.config(); }
+
+	private ConfigBuilder b;
+
+	@Override
+	public void registerConfigLate(ConfigBuilder builder) {
+		this.b = builder;
+		ModOptionsBuilder m = builder.registerOwnModOptions().setName("FarView")
+			.setColorTheme(builder.createColorTheme().setBaseThemeRGB(0x4FA3E0))
+			.setVersion("1.0");
+		m.addPage(page("Quality",
+			group(
+				enumOpt("preset", "Quality Preset", "Low / Medium / High / Extreme, or Auto (tuned for this device). "
+					+ "Sets every setting on this page; changing one afterwards makes it custom.",
+					Quality.class, Quality.AUTO, () -> Quality.parse(cfg().quality), v -> cfg().applyPreset(v), q -> q.label,
+					OptionImpact.HIGH),
+				intOpt("distance", "LOD Render Distance", "How far LOD terrain reaches, in chunks. It never goes past the "
+					+ "world border when that limit is on.", 16, 1024, 16, 128,
+					() -> cfg().lodDistanceChunks > 0 ? cfg().lodDistanceChunks : cfg().rLodDistanceBlocks / 16,
+					v -> cfg().lodDistanceChunks = v, v -> Component.literal(v + " chunks"), OptionImpact.HIGH),
+				enumOpt("lodquality", "LOD Quality", "How accurately unvisited terrain is generated. Fine reads the "
+					+ "world generator for every block near you.", GenDetail.class, GenDetail.BALANCED, () -> cfg().rGenDetail,
+					v -> cfg().generationDetail = v.name(), v -> v.label, OptionImpact.MEDIUM)),
+			group(
+				enumOpt("dropoff", "Detail Drop-off", "How quickly detail falls off with distance. Higher keeps fine "
+					+ "detail further away.", Dropoff.class, Dropoff.MEDIUM, () -> cfg().rDropoff,
+					v -> cfg().dropoff = v.name(), v -> v.label, OptionImpact.HIGH),
+				intOpt("detail", "Full Detail Distance", "Distance out to which full-resolution LODs are kept, in blocks.",
+					64, 2048, 16, 224, () -> cfg().rDetailDistance, v -> cfg().detailDistance = v,
+					v -> Component.literal(v + " blocks"), OptionImpact.HIGH),
+				enumOpt("hres", "Max Horizontal Resolution", "Finest LOD block size. 1 block is sharpest and the "
+					+ "most expensive.", Res.class, Res.ONE, () -> res(cfg().rMinLevel),
+					v -> cfg().horizontalResolution = v.blocks, v -> v.label, OptionImpact.HIGH),
+				enumOpt("vertical", "Vertical Quality", "How many layers each column keeps (overhangs, caves, floating "
+					+ "islands).", VerticalQuality.class, VerticalQuality.MEDIUM, () -> cfg().rVertical,
+					v -> cfg().verticalQuality = v.name(), v -> v.label, OptionImpact.MEDIUM))));
+		m.addPage(page("Appearance",
+			group(
+				boolOpt("enabled", "LODs Enabled", "Master switch for all far terrain.", true, () -> cfg().enabled, v -> cfg().enabled = v),
+				boolOpt("water", "Transparent Water", "See the sea floor through LOD water.", true,
+					() -> cfg().transparentWater, v -> cfg().transparentWater = v),
+				intOpt("wopacity", "Water Opacity", "How see-through LOD water is.", 10, 100, 5, 73,
+					() -> Math.round(cfg().rWaterOpacity * 100), v -> cfg().waterOpacity = v, v -> Component.literal(v + "%"), null),
+				intOpt("texture", "Block Textures", "How strongly real block textures show on LODs.", 0, 200, 10, 100,
+					() -> Math.round(cfg().rTextureStrength * 100), v -> cfg().lodTexture = v,
+					v -> Component.literal(v + "%"), null),
+				intOpt("shading", "Shading", "How strongly LOD faces are shaded.", 0, 100, 5, 100,
+					() -> Math.round(cfg().rShading * 100), v -> cfg().shading = v, v -> Component.literal(v + "%"), null)),
+			group(
+				boolOpt("shadows", "LOD Shadows", "Let LODs cast shadows in shader packs (needs Iris).", true,
+					() -> cfg().lodShadows, v -> cfg().lodShadows = v),
+				boolOpt("fog", "Extend Fog to LOD Edge", "Moves the distance fog out to the end of the LODs.", true,
+					() -> cfg().extendFog, v -> cfg().extendFog = v),
+				boolOpt("zoom", "Zoom Detail", "More LOD detail while zoomed in (Zoomify, OptiFine zoom).", true,
+					() -> cfg().zoomDetail, v -> cfg().zoomDetail = v))));
+		m.addPage(page("Generation",
+			group(
+				boolOpt("gen", "Generate Unexplored Terrain", "Builds LODs for land you have not visited from the world "
+					+ "generator (singleplayer).", true, () -> cfg().generator, v -> cfg().generator = v),
+				boolOpt("border", "Limit to World Border", "LODs never extend past the world border.", true,
+					() -> cfg().limitToWorldBorder, v -> cfg().limitToWorldBorder = v),
+				boolOpt("trees", "Fake Trees", "Adds simplified tree canopies to generated forests.", true,
+					() -> cfg().fakeTrees, v -> cfg().fakeTrees = v),
+				boolOpt("caves", "Cave Culling", "Fills underground air pockets so they cost no triangles.", true,
+					() -> cfg().caveCulling, v -> cfg().caveCulling = v))));
+		m.addPage(page("Performance",
+			group(
+				intOpt("workers", "Worker Threads", "Background threads for generation and meshing.", 1,
+					Math.max(2, Runtime.getRuntime().availableProcessors()), 1, 3, () -> cfg().rWorkers,
+					v -> cfg().workerThreads = v, v -> Component.literal(Integer.toString(v)), null),
+				intOpt("upload", "Upload Per Frame", "Max new LOD geometry sent to the GPU each frame. Higher loads faster.",
+					128, 16384, 128, 1536, () -> (int) (cfg().rUploadBudget / 1024), v -> cfg().uploadBudgetKb = v,
+					v -> Component.literal(v + " KB"), null),
+				intOpt("gpumem", "GPU Memory Cap", "Most GPU memory LOD geometry may use.", 64, 4096, 64, 384,
+					() -> (int) (cfg().rMaxGpuBytes >> 20), v -> cfg().maxGpuMemoryMb = v,
+					v -> Component.literal(v + " MB"), null),
+				intOpt("throttle", "Pause Work Above", "Background work pauses while frames take longer than this. 0 = never.",
+					0, 60, 1, 0, () -> cfg().rThrottleMs, v -> cfg().throttleFrameMs = v,
+					v -> v == 0 ? Component.literal("Never") : Component.literal(v + " ms"), null),
+				boolOpt("indirect", "GPU Multi-draw", "Draws all LODs in a few GPU calls when supported. Turn off if a "
+					+ "phone driver shows glitches.", true, () -> cfg().allowIndirectDraw, v -> cfg().allowIndirectDraw = v))));
+	}
+
+	private static Res res(int minLevel) {
+		int blocks = 1 << Math.clamp(minLevel, 0, 4);
+		for (Res r : Res.values()) if (r.blocks == blocks) return r;
+		return Res.ONE;
+	}
+
+	private OptionPageBuilder page(String name, OptionGroupBuilder... groups) {
+		OptionPageBuilder p = b.createOptionPage().setName(Component.literal(name));
+		for (OptionGroupBuilder g : groups) p.addOptionGroup(g);
+		return p;
+	}
+
+	private OptionGroupBuilder group(OptionBuilder... options) {
+		OptionGroupBuilder g = b.createOptionGroup();
+		for (OptionBuilder o : options) g.addOption(o);
+		return g;
+	}
+
+	private static void common(StatefulOptionBuilder<?> o, String name, String tip, OptionImpact impact) {
+		o.setName(Component.literal(name));
+		o.setTooltip(Component.literal(tip));
+		if (impact != null) o.setImpact(impact);
+		o.setStorageHandler(SAVE);
+	}
+
+	private OptionBuilder boolOpt(String id, String name, String tip, boolean def, Supplier<Boolean> get, Consumer<Boolean> set) {
+		BooleanOptionBuilder o = b.createBooleanOption(Identifier.fromNamespaceAndPath("farview", id));
+		o.setDefaultValue(def);
+		common(o, name, tip, null);
+		o.setBinding(set, get);
+		return o;
+	}
+
+	private OptionBuilder intOpt(String id, String name, String tip, int min, int max, int step, int def,
+			Supplier<Integer> get, Consumer<Integer> set, java.util.function.IntFunction<Component> fmt, OptionImpact impact) {
+		IntegerOptionBuilder o = b.createIntegerOption(Identifier.fromNamespaceAndPath("farview", id));
+		o.setRange(new Range(min, max, step));
+		o.setDefaultValue(def);
+		ControlValueFormatter f = fmt::apply;
+		o.setValueFormatter(f);
+		common(o, name, tip, impact);
+		o.setBinding(set, () -> Math.clamp(get.get(), min, max));
+		return o;
+	}
+
+	private <E extends Enum<E>> OptionBuilder enumOpt(String id, String name, String tip, Class<E> type, E def,
+			Supplier<E> get, Consumer<E> set, Function<E, String> label, OptionImpact impact) {
+		EnumOptionBuilder<E> o = b.createEnumOption(Identifier.fromNamespaceAndPath("farview", id), type);
+		o.setDefaultValue(def);
+		o.setElementNameProvider(e -> Component.literal(label.apply(e)));
+		common(o, name, tip, impact);
+		o.setBinding(set, get);
+		return o;
+	}
+}
