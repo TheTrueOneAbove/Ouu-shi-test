@@ -31,6 +31,12 @@ public final class LodMesher {
 	public static final int WATER_GROUP = 6;
 	public static final int GROUPS = 7;
 
+	/**
+	 * Shader-pack mode: geometry is expanded to ordinary textured quads, and an atlas sprite cannot repeat across
+	 * a merged quad. So textured faces stay one column (one tile) each, and near wall pieces one block high.
+	 */
+	public static volatile boolean tiled;
+
 	private LodMesher() {}
 
 	/** Growable quad lists, one per face, reused per thread. */
@@ -154,10 +160,11 @@ public final class LodMesher {
 				long k = key[c];
 				if (used[c]) continue;
 				int w = 1;
-				while (x + w < 32 && !used[c + w] && key[c + w] == k) w++;
+				boolean single = tiled && Seg.tex(d.seg(d.start(c) + (seaFloor ? 1 : 0))) != 0;
+				while (!single && x + w < 32 && !used[c + w] && key[c + w] == k) w++;
 				int h = 1;
 				outer:
-				while (z + h < 32) {
+				while (!single && z + h < 32) {
 					int row = ((z + h) << 5) | x;
 					for (int i = 0; i < w; i++) if (used[row + i] || key[row + i] != k) break outer;
 					h++;
@@ -224,7 +231,12 @@ public final class LodMesher {
 
 	private static void sideQuad(Lists L, int face, long seg, int from, int to, int qx, int qz, int lvlBits) {
 		if (to < from) return;
-		quad(L, face, qx, from, qz, lvlBits, seg, 1, to - from + 1);
+		int n = to - from + 1;
+		if (tiled && lvlBits == 0 && Seg.tex(seg) != 0 && n <= 16) {
+			for (int y = from; y <= to; y++) quad(L, face, qx, y, qz, lvlBits, seg, 1, 1);
+			return;
+		}
+		quad(L, face, qx, from, qz, lvlBits, seg, 1, n);
 	}
 
 	private static void quad(Lists L, int face, int x, int y, int z, int lvlBits, long seg, int w, int h) {
