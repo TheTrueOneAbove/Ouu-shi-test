@@ -130,8 +130,52 @@ public final class FarView {
 		ClientLevel level = mc.level;
 		if (level != worldLevel) {
 			closeWorld();
+			seedAsked = false;
+			seedTicks = 0;
 			if (level != null && config.enabled) openWorld(mc, level);
 		}
+		// On servers there is no world generator to ask. If the seed is unknown, ask the server once with /seed
+		// (works wherever the player may run it) and remember the answer, so LODs fill in on their own.
+		if (level != null && config.enabled && config.autoSeed && !genActive && !seedAsked
+			&& mc.getSingleplayerServer() == null && mc.getConnection() != null && ++seedTicks > 80) {
+			seedAsked = true;
+			awaitingSeed = true;
+			mc.getConnection().sendCommand("seed");
+		}
+	}
+
+	private static boolean seedAsked, awaitingSeed, genActive;
+	private static int seedTicks;
+	private static final java.util.regex.Pattern SEED = java.util.regex.Pattern.compile("(-?\\d{1,20})");
+
+	/** Watches chat for the answer to our own /seed request. Returns true if the message was ours and should be hidden. */
+	public static boolean onGameMessage(net.minecraft.network.chat.Component msg) {
+		if (!awaitingSeed) return false;
+		if (!(msg.getContents() instanceof net.minecraft.network.chat.contents.TranslatableContents tc)) return false;
+		String key = tc.getKey();
+		if (key.equals("commands.seed.success")) {
+			awaitingSeed = false;
+			java.util.regex.Matcher m = SEED.matcher(msg.getString());
+			if (m.find()) {
+				try {
+					Minecraft mc = Minecraft.getInstance();
+					config.serverSeeds.put(worldId(mc), Long.parseLong(m.group(1)));
+					config.save();
+					LOG.info("Vantage: learned the server seed, generating LODs from it");
+					closeWorld();
+					if (mc.level != null) openWorld(mc, mc.level);
+				} catch (Throwable t) {
+					LOG.warn("Could not use the server seed", t);
+				}
+			}
+			return true;
+		}
+		if (key.startsWith("commands.") || key.startsWith("command.") || key.equals("commands.help.failed")
+			|| key.equals("command.unknown.command") || key.equals("command.context.here")) {
+			// Not allowed to run /seed here: stop waiting; LODs come from the chunks you load.
+			awaitingSeed = false;
+		}
+		return false;
 	}
 
 	private static void openWorld(Minecraft mc, ClientLevel level) {
@@ -153,7 +197,8 @@ public final class FarView {
 		checkPalette(storage);
 		world = new LodWorld(dim, level.getMinY(), storage, gen, workers);
 		worldLevel = level;
-		LOG.info("FarView: opened {} (generator: {})", root, gen != null ? "fast" : "off");
+		genActive = gen != null;
+		LOG.info("Vantage: opened {} (generator: {})", root, gen != null ? "fast" : "off");
 	}
 
 	/**

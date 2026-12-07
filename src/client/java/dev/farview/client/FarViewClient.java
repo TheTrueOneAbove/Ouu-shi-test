@@ -30,6 +30,7 @@ public final class FarViewClient implements ClientModInitializer {
 		ClientTickEvents.END_CLIENT_TICK.register(mc -> {
 			FarView.tick();
 		});
+		net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents.ALLOW_GAME.register((msg, overlay) -> overlay || !FarView.onGameMessage(msg));
 		ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> FarView.shutdown());
 		ClientCommandRegistrationCallback.EVENT.register((dispatcher, ctx) -> dispatcher.register(
 			literal("vantage")
