@@ -117,26 +117,27 @@ public final class LodRenderer {
 		double aspect = (double) mc.getWindow().getWidth() / Math.max(1, mc.getWindow().getHeight());
 		halfView = Math.atan(Math.tan(Math.toRadians(FarView.fov()) / 2) * aspect) + 0.35;
 		govern(cfg);
-		// Adaptive quality trims the detail distance, but never below ~6 chunks: the zone around you always keeps the
-		// resolution you picked.
 		double detail = cfg.rDetailDistance * zoomBoost(cfg);
-		// Adaptive quality may trim the full-detail zone by at most 40%: what is near you stays sharp.
-		detail = Math.max(detail * quality, Math.min(detail, Math.max(96.0, detail * 0.6)));
 		clipRadius = Math.max(0, (mc.options.getEffectiveRenderDistance() - 1) * 16);
 		growth = cfg.rDropoff.growth;
 		minLevel = cfg.rMinLevel;
 		for (int i = 0; i < growPow.length; i++) growPow[i] = Math.pow(growth, i);
+		// Adaptive quality protects FPS by pulling the coarser rings in, never the zone around you: the finest-detail
+		// radius shrinks by at most 15%, and every ring stays beyond the one before it.
+		double q = Math.max(quality, 0.25);
+		splitD[0] = detail * (0.85 + 0.15 * quality);
+		for (int i = 1; i < splitD.length; i++) splitD[i] = Math.max(detail * growPow[i] * q, splitD[i - 1] * 1.2);
 
 		// ---- Select nodes ----
 		// The selection only changes when the camera moves a little, the settings change, or some LOD data or GPU
 		// memory changed. Otherwise last frame's list is still right, which saves walking thousands of nodes per frame.
 		long epoch = world.epoch.get() * 31 + renderEpoch;
 		double mdx = camX - selX, mdy = camY - selY, mdz = camZ - selZ;
-		boolean reselect = epoch != selEpoch || mdx * mdx + mdy * mdy + mdz * mdz >= 16.0 || detail != selDetail
+		boolean reselect = epoch != selEpoch || mdx * mdx + mdy * mdy + mdz * mdz >= 16.0 || detail != selDetail || quality != selQuality
 			|| lodRadius != selRadius || clipRadius != selClip || zoom != selZoom || borderOn != selBorder
 			|| (zoom < 0.85 && Math.abs(fwdX - selFx) + Math.abs(fwdZ - selFz) > 0.12);
 		if (reselect) {
-			selEpoch = epoch; selX = camX; selY = camY; selZ = camZ; selDetail = detail; selRadius = lodRadius;
+			selEpoch = epoch; selX = camX; selY = camY; selZ = camZ; selDetail = detail; selQuality = quality; selRadius = lodRadius;
 			selClip = clipRadius; selZoom = zoom; selBorder = borderOn; selFx = fwdX; selFz = fwdZ;
 			draw.clear();
 			drawClip.clear();
@@ -279,10 +280,11 @@ public final class LodRenderer {
 	}
 
 	private long selEpoch = -1, renderEpoch;
-	private double selX, selY, selZ, selDetail, selZoom, selFx, selFz;
+	private double selQuality, selX, selY, selZ, selDetail, selZoom, selFx, selFz;
 	private int selRadius, selClip;
 	private boolean selBorder;
 	private final double[] growPow = new double[NodeKey.MAX_LEVEL + 2];
+	private final double[] splitD = new double[NodeKey.MAX_LEVEL + 2];
 
 	private double growth = 2.0;
 	private int minLevel;
