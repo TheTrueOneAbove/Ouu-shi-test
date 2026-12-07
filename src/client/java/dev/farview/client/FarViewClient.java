@@ -76,23 +76,23 @@ public final class FarViewClient implements ClientModInitializer {
 						FarView.reloadConfig();
 						return say(c, "Seed saved: LODs for this server are now generated from it (vanilla Overworld/Nether only)");
 					})))
-				.then(presetCommand())
+				.then(qualityCommand())
 				.then(literal("purge").executes(c -> {
 					FarView.purge();
 					return say(c, "Stored LODs for this dimension deleted; regenerating");
 				}))));
 	}
 
-	/** /farview preset low|medium|high|extreme|auto */
-	private static com.mojang.brigadier.builder.LiteralArgumentBuilder<FabricClientCommandSource> presetCommand() {
-		var node = literal("preset");
-		for (FarViewConfig.Quality q : FarViewConfig.Quality.values()) {
+	/** /vantage quality lowest|low|medium|high|rtx_5090 */
+	private static com.mojang.brigadier.builder.LiteralArgumentBuilder<FabricClientCommandSource> qualityCommand() {
+		var node = literal("quality");
+		for (FarViewConfig.GenDetail q : FarViewConfig.GenDetail.values()) {
 			node.then(literal(q.name().toLowerCase(java.util.Locale.ROOT)).executes(c -> {
 				FarViewConfig cfg = FarView.config();
-				cfg.applyPreset(q);
+				cfg.applyQuality(q);
 				cfg.save();
 				FarView.reloadConfig();
-				return say(c, "Quality preset: " + q.label);
+				return say(c, "LOD Quality: " + q.label);
 			}));
 		}
 		return node;
@@ -108,7 +108,7 @@ public final class FarViewClient implements ClientModInitializer {
 		LodWorld w = FarView.world();
 		LodRenderer r = FarView.renderer();
 		Workers wk = FarView.workers();
-		say(c, "device " + DeviceProfile.get() + ", enabled " + cfg.enabled + ", preset " + cfg.rQuality.label
+		say(c, "device " + DeviceProfile.get() + ", enabled " + cfg.enabled + ", LOD quality " + cfg.rGenDetail.label
 			+ (cfg.customized() ? " (custom)" : "") + ", radius " + (cfg.rLodDistanceBlocks / 16) + " chunks"
 			+ (r != null && r.backend().perNodeDraws() ? ", shader-pack mode" : "")
 			+ (r != null ? String.format(", adaptive detail %.0f%%", r.quality() * 100) : ""));

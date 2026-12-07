@@ -5,7 +5,6 @@ import dev.farview.FarView;
 import dev.farview.config.FarViewConfig;
 import dev.farview.config.FarViewConfig.Dropoff;
 import dev.farview.config.FarViewConfig.GenDetail;
-import dev.farview.config.FarViewConfig.Quality;
 import dev.farview.config.FarViewConfig.VerticalQuality;
 import java.util.ArrayList;
 import java.util.List;
@@ -65,13 +64,11 @@ public final class EmbeddiumPage {
 	private static OptionPage build() {
 		List<OptionGroup> groups = new ArrayList<>();
 		groups.add(group(
-			enumOpt("Quality Preset", "Low / Medium / High / Extreme, or Auto (tuned for this device). Sets every setting here; changing one afterwards makes it custom.",
-				Quality.class, () -> Quality.parse(cfg().quality), v -> cfg().applyPreset(v), q -> q.label, OptionImpact.HIGH),
+			enumOpt("LOD Quality", "Master detail scale. Lowest: minimal detail, best FPS. Low: better. Medium: balanced view and FPS. High: really good viewing. 5090: insane detail for very strong PCs. Changing a setting below afterwards overrides it.",
+				GenDetail.class, () -> cfg().rGenDetail, v -> cfg().applyQuality(v), v -> v.label, OptionImpact.HIGH),
 			intOpt("LOD Render Distance", "How far LOD terrain reaches, in chunks. Never past the world border when that limit is on.", 16, 1024, 16,
 				() -> cfg().lodDistanceChunks > 0 ? cfg().lodDistanceChunks : cfg().rLodDistanceBlocks / 16,
-				v -> cfg().lodDistanceChunks = v, v -> Component.literal(v + " chunks"), OptionImpact.HIGH),
-			enumOpt("LOD Quality", "How accurately unvisited terrain is generated.", GenDetail.class, () -> cfg().rGenDetail,
-				v -> cfg().generationDetail = v.name(), v -> v.label, OptionImpact.MEDIUM)));
+				v -> cfg().lodDistanceChunks = v, v -> Component.literal(v + " chunks"), OptionImpact.HIGH)));
 		groups.add(group(
 			boolOpt("Auto-Generate LODs", "On: unexplored terrain is generated as you move. Off: only saved LODs and LODs from chunks you load are shown.",
 				() -> cfg().generator, v -> cfg().generator = v),

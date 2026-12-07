@@ -15,8 +15,6 @@ public final class FarViewConfig {
 	private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
 	public boolean enabled = true;
-	/** Quality preset (like Distant Horizons): AUTO (tuned per device), LOW, MEDIUM, HIGH or EXTREME. */
-	public String quality = "AUTO";
 	/** How far LODs reach, in chunks. */
 	public int lodDistanceChunks = -1;
 	/** Distance (blocks) out to which full 1-block detail is kept. Every level beyond doubles it. */
@@ -95,44 +93,10 @@ public final class FarViewConfig {
 	public transient GenDetail rGenDetail;
 	/** Most LOD quads worth drawing per frame on this device; adaptive quality lowers detail above it. */
 	public transient long rQuadBudget;
-	public transient Quality rQuality;
 	public transient float rTextureStrength;
 	public transient float rShading;
 	public transient float rWaterOpacity;
 	public transient boolean rTransparentWater;
-
-	/** Visual presets. AUTO uses the device profile. */
-	public enum Quality {
-		AUTO("Auto (device)", 0, 0, null, null, 1, -1, -1, 2),
-		LOW("Low", 64, 112, VerticalQuality.LOW, Dropoff.LOW, 2, 0, 0, 1),
-		MEDIUM("Medium", 128, 256, VerticalQuality.MEDIUM, Dropoff.HIGH, 1, 100, 80, 3),
-		HIGH("High", 256, 416, VerticalQuality.HIGH, Dropoff.HIGH, 1, 100, 100, 3),
-		EXTREME("Extreme", 512, 640, VerticalQuality.EXTREME, Dropoff.EXTREME, 1, 100, 100, 4);
-
-		public final String label;
-		final int chunks, detail, hres, texture, shading, gen;
-		final VerticalQuality vertical;
-		final Dropoff dropoff;
-
-		Quality(String label, int chunks, int detail, VerticalQuality vertical, Dropoff dropoff, int hres, int texture, int shading, int gen) {
-			this.gen = gen;
-			this.label = label;
-			this.chunks = chunks;
-			this.detail = detail;
-			this.vertical = vertical;
-			this.dropoff = dropoff;
-			this.hres = hres;
-			this.texture = texture;
-			this.shading = shading;
-		}
-
-		public static Quality parse(String s) {
-			if (s != null) {
-				for (Quality q : values()) if (q.name().equalsIgnoreCase(s.trim())) return q;
-			}
-			return AUTO;
-		}
-	}
 
 	/** Layers kept per column, like Distant Horizons' vertical quality. */
 	public enum VerticalQuality {
@@ -160,19 +124,41 @@ public final class FarViewConfig {
 		}
 	}
 
-	/** How closely generated (unexplored) terrain is sampled, from Lowest to 5090. */
+	/**
+	 * LOD Quality: the one master scale, Lowest to 5090. Every step draws further, keeps finer blocks for longer, keeps more
+	 * vertical layers, samples the world generator more closely and gets a bigger triangle budget.
+	 */
 	public enum GenDetail {
-		LOWEST("Lowest"), LOW("Low"), MEDIUM("Medium"), HIGH("High"), RTX_5090("5090");
+		//        label    chunks detail hres vertical                  dropoff           tex shade quadMul
+		LOWEST("Lowest",     48,   96, 4, VerticalQuality.LOW,      Dropoff.LOWEST,    0,   0, 0.5),
+		LOW("Low",           96,  176, 2, VerticalQuality.LOW,      Dropoff.LOW,      60,  50, 0.75),
+		MEDIUM("Medium",    160,  288, 1, VerticalQuality.MEDIUM,   Dropoff.MEDIUM,  100,  80, 1.0),
+		HIGH("High",        256,  448, 1, VerticalQuality.HIGH,     Dropoff.HIGH,    100, 100, 1.6),
+		RTX_5090("5090",    512,  960, 1, VerticalQuality.EXTREME,  Dropoff.EXTREME, 100, 100, 3.2);
 
 		public final String label;
+		final int chunks, detail, hres, texture, shading;
+		final VerticalQuality vertical;
+		final Dropoff dropoff;
+		final double quadMul;
 
-		GenDetail(String label) { this.label = label; }
+		GenDetail(String label, int chunks, int detail, int hres, VerticalQuality vertical, Dropoff dropoff, int texture, int shading, double quadMul) {
+			this.label = label;
+			this.chunks = chunks;
+			this.detail = detail;
+			this.hres = hres;
+			this.vertical = vertical;
+			this.dropoff = dropoff;
+			this.texture = texture;
+			this.shading = shading;
+			this.quadMul = quadMul;
+		}
 
 		/** Sample spacing in columns for a LOD level (columns are 2^level blocks wide). */
 		public int step(int level) {
 			return switch (this) {
-				case RTX_5090 -> level <= 1 ? 1 : (level <= 3 ? 2 : 4);
-				case HIGH -> level <= 3 ? 2 : 4;
+				case RTX_5090 -> level <= 2 ? 1 : (level <= 4 ? 2 : 4);
+				case HIGH -> level <= 1 ? 1 : (level <= 3 ? 2 : 4);
 				case MEDIUM -> level <= 1 ? 2 : 4;
 				case LOW -> level <= 1 ? 4 : 8;
 				case LOWEST -> 8;
@@ -218,22 +204,21 @@ public final class FarViewConfig {
 		return level == rMinLevel && level <= 1 ? 1 : rGenDetail.step(level);
 	}
 
-	/** True when a visual setting overrides the preset. */
+	/** True when a visual setting overrides the LOD Quality level. */
 	public boolean customized() {
 		return lodDistanceChunks > 0 || detailDistance > 0 || lodTexture >= 0 || shading >= 0
-			|| !generationDetail.isEmpty() || !verticalQuality.isEmpty() || !dropoff.isEmpty() || horizontalResolution > 0;
+			|| !verticalQuality.isEmpty() || !dropoff.isEmpty() || horizontalResolution > 0;
 	}
 
-	/** Select a preset: visual settings go back to following it. */
-	public void applyPreset(Quality q) {
-		quality = q.name();
+	/** Pick a LOD Quality level: the individual visual settings go back to following it. */
+	public void applyQuality(GenDetail g) {
+		generationDetail = g.name();
 		lodDistanceChunks = -1;
 		detailDistance = -1;
 		lodTexture = -1;
 		shading = -1;
 		verticalQuality = "";
 		dropoff = "";
-		generationDetail = "";
 		horizontalResolution = -1;
 	}
 
@@ -271,43 +256,39 @@ public final class FarViewConfig {
 
 	/** Fill in automatic values from the device profile. */
 	public void resolve(DeviceProfile dev) {
-		int chunks, detail, workers, uploadKb, maxMb, initMb, segs, throttle, step;
+		int workers, uploadKb, maxMb, initMb, throttle, capChunks, capDetail;
+		long quadBase;
+		GenDetail def;
 		switch (dev.kind) {
 			case SNAPDRAGON_8_ELITE -> {
 				// 2 prime Oryon cores + 6 performance cores. Keep the prime cores free for the render and
 				// server threads; 3 workers at low priority keeps sustained clocks without thermal throttling.
-				chunks = 128; detail = 288; workers = 3; uploadKb = 2048; maxMb = 384; initMb = 128; segs = 10; throttle = 24; step = 2;
+				workers = 3; uploadKb = 2048; maxMb = 384; initMb = 128; throttle = 24;
+				capChunks = 256; capDetail = 640; quadBase = 450_000L; def = GenDetail.MEDIUM;
 			}
 			case MOBILE_HIGH -> {
-				chunks = 96; detail = 128; workers = 3; uploadKb = 1024; maxMb = 256; initMb = 32; segs = 8; throttle = 26; step = 1;
+				workers = 3; uploadKb = 1024; maxMb = 256; initMb = 32; throttle = 26;
+				capChunks = 160; capDetail = 320; quadBase = 350_000L; def = GenDetail.LOW;
 			}
 			case MOBILE -> {
-				chunks = 64; detail = 96; workers = 2; uploadKb = 512; maxMb = 128; initMb = 16; segs = 6; throttle = 30; step = 0;
+				workers = 2; uploadKb = 512; maxMb = 128; initMb = 16; throttle = 30;
+				capChunks = 96; capDetail = 176; quadBase = 220_000L; def = GenDetail.LOWEST;
 			}
 			default -> {
-				chunks = 256; detail = 416; workers = Math.max(2, Math.min(8, dev.cpuCores / 2)); uploadKb = 8192; maxMb = 1536; initMb = 96; segs = 16; throttle = 0; step = 2;
+				workers = Math.max(2, Math.min(8, dev.cpuCores / 2)); uploadKb = 8192; maxMb = 1536; initMb = 96; throttle = 0;
+				capChunks = 512; capDetail = 1024; quadBase = 2_500_000L; def = GenDetail.HIGH;
 			}
 		}
-		Quality q = rQuality = Quality.parse(quality);
-		int texture = 100, shade = 100;
-		VerticalQuality vq = segs >= 16 ? VerticalQuality.HIGH : VerticalQuality.MEDIUM;
-		Dropoff drop = Dropoff.MEDIUM;
-		int hres = 1;
-		int gen = step + 1;
-		if (q != Quality.AUTO) {
-			gen = q.gen;
-			// Scale the memory cap with the reach the preset asks for (area grows with distance, but coarser
-			// levels keep the growth well below quadratic).
-			double scale = net.minecraft.util.Mth.clamp((double) q.chunks / chunks, 0.5, 2.5);
-			maxMb = (int) (maxMb * scale);
-			chunks = q.chunks;
-			detail = q.detail;
-			vq = q.vertical;
-			drop = q.dropoff;
-			hres = q.hres;
-			texture = q.texture;
-			shade = q.shading;
-		}
+		GenDetail g = rGenDetail = GenDetail.parse(generationDetail, def);
+		// Memory scales with the reach of the chosen level (area grows with distance, but coarser levels keep the
+		// growth well below quadratic).
+		int chunks = Math.min(g.chunks, capChunks);
+		int detail = Math.min(g.detail, capDetail);
+		maxMb = (int) (maxMb * net.minecraft.util.Mth.clamp((double) chunks / Math.max(1, Math.min(def.chunks, capChunks)), 0.4, 2.5));
+		int texture = g.texture, shade = g.shading;
+		VerticalQuality vq = g.vertical;
+		Dropoff drop = g.dropoff;
+		int hres = g.hres;
 		rTextureStrength = net.minecraft.util.Mth.clamp(lodTexture >= 0 ? lodTexture : texture, 0, 200) / 100f;
 		rShading = net.minecraft.util.Mth.clamp(shading >= 0 ? shading : shade, 0, 100) / 100f;
 		rWaterOpacity = net.minecraft.util.Mth.clamp(waterOpacity >= 0 ? waterOpacity : 73, 10, 100) / 100f;
@@ -324,12 +305,6 @@ public final class FarViewConfig {
 		rMaxGpuBytes = (long) Math.max(16, maxGpuMemoryMb > 0 ? maxGpuMemoryMb : maxMb) * 1024L * 1024L;
 		rInitialGpuBytes = Math.min(rMaxGpuBytes, (long) initMb * 1024L * 1024L);
 		rThrottleMs = throttleFrameMs >= 0 ? throttleFrameMs : throttle;
-		rQuadBudget = switch (dev.kind) {
-			case SNAPDRAGON_8_ELITE -> 450_000L;
-			case MOBILE_HIGH -> 350_000L;
-			case MOBILE -> 220_000L;
-			default -> 4_000_000L;
-		};
-		rGenDetail = GenDetail.parse(generationDetail, GenDetail.values()[net.minecraft.util.Mth.clamp(gen, 0, 4)]);
+		rQuadBudget = (long) (quadBase * g.quadMul);
 	}
 }

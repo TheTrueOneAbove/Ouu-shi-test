@@ -159,22 +159,22 @@ public final class VantageForge {
 					FarView.reloadConfig();
 					return say("Seed saved: LODs for this server are now generated from it");
 				})))
-			.then(presetCommand())
+			.then(qualityCommand())
 			.then(literal("purge").executes(c -> {
 				FarView.purge();
 				return say("Stored LODs for this dimension deleted; regenerating");
 			})));
 	}
 
-	private static LiteralArgumentBuilder<CommandSourceStack> presetCommand() {
-		LiteralArgumentBuilder<CommandSourceStack> node = literal("preset");
-		for (FarViewConfig.Quality q : FarViewConfig.Quality.values()) {
+	private static LiteralArgumentBuilder<CommandSourceStack> qualityCommand() {
+		LiteralArgumentBuilder<CommandSourceStack> node = literal("quality");
+		for (FarViewConfig.GenDetail q : FarViewConfig.GenDetail.values()) {
 			node.then(literal(q.name().toLowerCase(java.util.Locale.ROOT)).executes(c -> {
 				FarViewConfig cfg = FarView.config();
-				cfg.applyPreset(q);
+				cfg.applyQuality(q);
 				cfg.save();
 				FarView.reloadConfig();
-				return say("Quality preset: " + q.label);
+				return say("LOD Quality: " + q.label);
 			}));
 		}
 		return node;
@@ -190,7 +190,7 @@ public final class VantageForge {
 		LodWorld w = FarView.world();
 		LodRenderer r = FarView.renderer();
 		Workers wk = FarView.workers();
-		say("device " + DeviceProfile.get() + ", enabled " + cfg.enabled + ", preset " + cfg.rQuality.label
+		say("device " + DeviceProfile.get() + ", enabled " + cfg.enabled + ", LOD quality " + cfg.rGenDetail.label
 			+ (cfg.customized() ? " (custom)" : "") + ", radius " + (cfg.rLodDistanceBlocks / 16) + " chunks"
 			+ (r != null ? String.format(", adaptive detail %.0f%%", r.quality() * 100) : ""));
 		if (r != null) {
