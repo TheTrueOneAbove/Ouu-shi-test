@@ -123,7 +123,15 @@ public final class ChunkIngestor {
 	 */
 	private static void fillCaves(Runs[] all, int minY) {
 		int[] surface = new int[256];
-		for (int i = 0; i < 256; i++) surface[i] = all[i].n == 0 ? minY : all[i].top[0];
+		// The ground, not the tree canopy on it: air under leaves is open, not an enclosed cave.
+		for (int i = 0; i < 256; i++) {
+			Runs q = all[i];
+			int g = minY;
+			for (int k = 0; k < q.n; k++) {
+				if (q.mat[k] != Seg.MAT_LEAVES) { g = q.top[k]; break; }
+			}
+			surface[i] = g;
+		}
 		for (int z = 0; z < 16; z++) {
 			for (int x = 0; x < 16; x++) {
 				Runs r = all[(z << 4) | x];
@@ -137,7 +145,8 @@ public final class ChunkIngestor {
 				}
 				int w = 0;
 				for (int i = 0; i < r.n; i++) {
-					if (w > 0) {
+					// Never fill the space under leaves or water (tree trunks, sea floors): it is open to see.
+					if (w > 0 && r.mat[w - 1] != Seg.MAT_LEAVES && r.mat[w - 1] != Seg.MAT_WATER) {
 						int gapTop = r.bottom[w - 1] - 1;
 						if (gapTop < hMin - 3) {
 							// Enclosed: merge this run into the one above.

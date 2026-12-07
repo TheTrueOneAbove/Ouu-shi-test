@@ -34,6 +34,8 @@ shader pack is on, FarView hands its LODs to the pack's own terrain and water pr
 public API (`assignPipeline`), so LODs get the pack's lighting and colours. This is the same
 mechanism Iris offers every mod.
 
+- With a pack on, LOD faces use the game's real block textures too (one tile per column, so more quads than
+  without a pack), including the animated water texture, and the pack's water id. Near leaves stay flat.
 - LOD geometry is converted to the standard terrain vertex layout while a pack is active, about 13× larger
   per quad. FarView rebuilds the LODs automatically when you turn a pack on or off, and lets them use up to
   3× the normal GPU memory cap.

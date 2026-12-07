@@ -235,7 +235,9 @@ public final class FastGenerator {
 		if (s < 8 && cover == 0) return 0;
 		int height = minH + (int) (Math.floorMod(hash(wx * 7, wz * 13), maxH - minH + 1));
 		int rgb = color(leaves, table, biome, wx, wz);
-		return Seg.make(top + height, top + 1, rgb, 15, 0, Seg.MAT_LEAVES, false, table.tex(leaves));
+		// A canopy slab on top of the tree with open air (the trunk) under it, not a solid wall down to the ground.
+		int canopy = Math.max(3, height * 2 / 3);
+		return Seg.make(top + height, top + height - canopy + 1, rgb, 15, 0, Seg.MAT_LEAVES, false, table.tex(leaves));
 	}
 
 	private void generateColumns(NodeData.Builder b, NodeData existing, int baseX, int baseZ, int s, int k, int g,

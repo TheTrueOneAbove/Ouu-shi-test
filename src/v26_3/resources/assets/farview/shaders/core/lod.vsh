@@ -95,6 +95,9 @@ void main() {
         up = v * h;
     }
 
+    // Water's surface is 1/9 block below the top of its block, like real water.
+    if (mat == 1 && (face == 1 || (face >= 2 && v > 0.5))) p.y -= 1.0 / 9.0;
+
     // Per-quad integer base + small local offset: the texture pattern stays exact and stable on every GPU,
     // however far the quad is from the render origin.
     vec3 p0 = vec3(float(QuadPos.x) * s, float(QuadPos.y), float(QuadPos.z) * s);

@@ -123,7 +123,9 @@ public final class GpuBackend implements RenderBackend {
 			.withVertexBinding(0, IRIS_FORMAT)
 			.withPrimitiveTopology(PrimitiveTopology.QUADS);
 		if (water) {
-			b.withDepthStencilState(new DepthStencilState(DepthStencilState.DEFAULT.depthTest(), false, -1.0f, -8.0f))
+			// Like vanilla's translucent terrain: writes depth, because packs compare the water's depth with the
+			// opaque depth for refraction, fog under water and reflections.
+			b.withDepthStencilState(new DepthStencilState(DepthStencilState.DEFAULT.depthTest(), true, -1.0f, -8.0f))
 				.withColorTargetState(new ColorTargetState(BlendFunction.TRANSLUCENT))
 				.withCull(false);
 		} else {
@@ -161,6 +163,9 @@ public final class GpuBackend implements RenderBackend {
 			}
 			var cfg = FarView.config();
 			expander.waterAlpha = cfg.rTransparentWater ? Math.round(cfg.waterAlpha() * 255) : 255;
+			expander.table = cfg.rTextureStrength > 0 ? dev.farview.color.BlockColors.spriteTable : null;
+			expander.tableW = dev.farview.color.BlockColors.SPRITE_TABLE_W;
+			expander.waterTexAlpha = dev.farview.color.BlockColors.waterTextureAlpha;
 		}
 		boolean idChanged = false;
 		if (want) {

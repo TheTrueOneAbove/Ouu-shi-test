@@ -72,7 +72,9 @@ public final class LodRenderer {
 		Minecraft mc = Minecraft.getInstance();
 		ClientLevel level = mc.level;
 		freeEvicted(world);
-		if (backend.beginFrame()) rebuildGpu(world);
+		boolean formatChanged = backend.beginFrame();
+		dev.farview.mesh.LodMesher.tiled = backend.perNodeDraws();
+		if (formatChanged) rebuildGpu(world);
 		quadBytes = backend.quadBytes();
 		if (!cfg.enabled || world == null || level == null) return;
 		BlockColors.ensureBuilt();
