@@ -32,6 +32,7 @@ public final class ChunkIngestor {
 		Runs[] all = RUNS.get();
 		int minY = snap.minY();
 		int nSec = snap.blocks.length;
+		boolean lit = ChunkSnapshot.captureLight;
 
 		for (int z = 0; z < 16; z++) {
 			for (int x = 0; x < 16; x++) {
@@ -65,6 +66,7 @@ public final class ChunkIngestor {
 								r.bodyTex[r.n] = 0;
 								r.mat[r.n] = m;
 								r.emit[r.n] = m == Seg.MAT_LAVA ? 15 : 0;
+								if (lit) r.emit[r.n] = Math.max(r.emit[r.n], snap.blockLightAt(x, y + 1, z));
 								in = true;
 								curMat = m;
 							} else if (y == r.top[r.n] - 1) {

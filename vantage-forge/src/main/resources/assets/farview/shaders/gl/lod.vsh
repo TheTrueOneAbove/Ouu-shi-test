@@ -33,6 +33,7 @@ flat out ivec2 vBase;   // the quad's corner on the face plane, in whole blocks 
 flat out vec4 vSprite;  // atlas rectangle of this face's texture (u0, v0, u1, v1)
 flat out vec4 vTint;    // rgb: biome tint for texels, a: 1 = textured
 flat out vec4 vFar;     // rgb: colour once the texture is smaller than a pixel, a: light * face shade
+flat out float vGlow;    // how much of the light is block light (torches, lava...) rather than sky
 
 // Directional shade like vanilla: down, up, north, south, west, east.
 const float FACE_SHADE[6] = float[6](0.5, 1.0, 0.8, 0.8, 0.6, 0.6);
@@ -100,6 +101,7 @@ void main() {
     float sky = brightness(float((meta >> 7) & 15)) * LodParams.x;
     float blk = brightness(float((meta >> 11) & 15));
     float light = LodParams.y + (1.0 - LodParams.y) * max(sky, blk);
+    vGlow = clamp(blk - sky, 0.0, 1.0);
     // Water is lit mostly from above; keep its sides from turning dark.
     float shade = mat == 1 ? mix(1.0, FACE_SHADE[face], 0.5) : FACE_SHADE[face];
     vColor = vec4(QuadColor.rgb, float(mat));

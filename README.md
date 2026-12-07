@@ -69,6 +69,14 @@ is Medium on Snapdragon 8 Elite, Low / Lowest on weaker phones and High on PC. C
 afterwards overrides that part; picking LOD Quality again resets them. `/vantage quality <lowest|low|medium|high|rtx_5090>`
 does the same from chat.
 
+## LOD lighting
+
+LODs react to light. Block light from the real light engine is captured when a chunk is loaded and saved
+(and again when it unloads, so torches you place show up once you walk away): lit terrain glows warm in the
+dark, and torches, lanterns, campfires, candles, lava and glowstone stay visible from far away as small glowing
+blocks. The light is read through the vanilla light-engine interface, so it works with Scalable Lux and Starlight.
+Toggle: **LOD Lighting** (`lodLighting`).
+
 ## Detail settings (like Distant Horizons)
 
 Each of these follows LOD Quality until you change it.

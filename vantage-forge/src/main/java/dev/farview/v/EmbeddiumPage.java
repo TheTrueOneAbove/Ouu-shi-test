@@ -93,6 +93,8 @@ public final class EmbeddiumPage {
 			boolOpt("Extend Fog to LOD Edge", "Moves the distance fog out to the end of the LODs.", () -> cfg().extendFog, v -> cfg().extendFog = v),
 			boolOpt("Zoom Detail", "More LOD detail while zoomed in.", () -> cfg().zoomDetail, v -> cfg().zoomDetail = v)));
 		groups.add(group(
+			boolOpt("LOD Lighting", "LODs react to light: torches, lanterns, lava and glowstone glow in the distance and the light they cast shows on far terrain. Works with Scalable Lux and Starlight.",
+				() -> cfg().lodLighting, v -> cfg().lodLighting = v),
 			boolOpt("Skip Thin Blocks", "Leaves fences, bamboo, panes, ladders, doors and similar blocks out of LODs.",
 				() -> cfg().skipThinBlocks, v -> cfg().skipThinBlocks = v),
 			boolOpt("Fetch Server Seed", "On servers, asks the server for its seed with /seed (once) so LODs can generate far beyond what you have loaded.",

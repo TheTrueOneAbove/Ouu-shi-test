@@ -57,6 +57,8 @@ public final class FarViewConfig {
 	public String generationDetail = "";
 	/** Finest horizontal LOD resolution in blocks: 1, 2, 4, 8 or 16; -1 = from the preset. */
 	public int horizontalResolution = -1;
+	/** LODs react to light: torches, lanterns, lava and other light sources glow, and the light they cast shows on far terrain. */
+	public boolean lodLighting = true;
 	/** Let LODs cast shadows in shader packs (Iris). */
 	public boolean lodShadows = true;
 	/** More LOD detail while zoomed in (Zoomify, OptiFine zoom, ...), like Distant Horizons. */
