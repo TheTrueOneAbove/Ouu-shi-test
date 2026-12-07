@@ -4,7 +4,6 @@ import dev.farview.FarView;
 import dev.farview.config.FarViewConfig;
 import dev.farview.config.FarViewConfig.Dropoff;
 import dev.farview.config.FarViewConfig.GenDetail;
-import dev.farview.config.FarViewConfig.Quality;
 import dev.farview.config.FarViewConfig.VerticalQuality;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -61,17 +60,15 @@ public final class SodiumConfig implements ConfigEntryPoint {
 			.setVersion("1.0");
 		m.addPage(page("Quality",
 			group(
-				enumOpt("preset", "Quality Preset", "Low / Medium / High / Extreme, or Auto (tuned for this device). "
-					+ "Sets every setting on this page; changing one afterwards makes it custom.",
-					Quality.class, Quality.AUTO, () -> Quality.parse(cfg().quality), v -> cfg().applyPreset(v), q -> q.label,
-					OptionImpact.HIGH),
+				enumOpt("lodquality", "LOD Quality", "The master detail scale. Lowest: minimal detail, best FPS. Low: better. "
+					+ "Medium: balanced view and FPS. High: really good viewing. 5090: insane detail for very strong PCs. "
+					+ "Sets render distance, detail distance, resolution, vertical quality and drop-off; changing one of "
+					+ "those afterwards overrides it.", GenDetail.class, GenDetail.HIGH, () -> cfg().rGenDetail,
+					v -> cfg().applyQuality(v), v -> v.label, OptionImpact.HIGH),
 				intOpt("distance", "LOD Render Distance", "How far LOD terrain reaches, in chunks. It never goes past the "
 					+ "world border when that limit is on.", 16, 1024, 16, 128,
 					() -> cfg().lodDistanceChunks > 0 ? cfg().lodDistanceChunks : cfg().rLodDistanceBlocks / 16,
-					v -> cfg().lodDistanceChunks = v, v -> Component.literal(v + " chunks"), OptionImpact.HIGH),
-				enumOpt("lodquality", "LOD Quality", "How accurately unvisited terrain is generated. Fine reads the "
-					+ "world generator for every block near you.", GenDetail.class, GenDetail.HIGH, () -> cfg().rGenDetail,
-					v -> cfg().generationDetail = v.name(), v -> v.label, OptionImpact.MEDIUM)),
+					v -> cfg().lodDistanceChunks = v, v -> Component.literal(v + " chunks"), OptionImpact.HIGH)),
 			group(
 				boolOpt("autogen", "Auto-Generate LODs", "On: unexplored terrain is generated as you move. Off: only saved LODs "
 					+ "and LODs from chunks you load are shown (best for performance).", true,

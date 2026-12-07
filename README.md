@@ -52,25 +52,26 @@ mechanism Iris offers every mod.
 - Iris only supports the OpenGL backend, so this mode is OpenGL only.
 - On 26.2, LODs are drawn as normal and are not shader-pack aware.
 
-## Quality presets
+## LOD Quality (the master scale)
 
-Like Distant Horizons, a single **Quality** setting picks everything at once:
+One setting, **LOD Quality**, picks how much detail LODs get. Every step is strictly more detail (and cost):
 
-| Preset | LOD distance | Full-detail radius | Vertical quality | Drop-off | Horizontal res. | Block texture | Shading |
+| LOD Quality | LOD distance | Full-detail radius | Vertical quality | Drop-off | Finest block | Terrain sampling | Triangle budget |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| Low | 64 chunks | 96 blocks | Low | Low | 2 blocks | off | off |
-| Medium | 128 chunks | 160 blocks | Medium | Medium | 1 block | 100% | 70% |
-| High | 256 chunks | 256 blocks | High | High | 1 block | 100% | 100% |
-| Extreme | 512 chunks | 384 blocks | Extreme | Extreme | 1 block | 100% | 100% |
-| Auto (default) | tuned for your device (see the profiles below) | | | | |
+| Lowest | 48 chunks | 96 blocks | Low | Lowest | 4 | every 8 blocks | x0.5 |
+| Low | 96 chunks | 176 blocks | Low | Low | 2 | every 4 blocks near | x0.75 |
+| Medium (balanced view and FPS) | 160 chunks | 288 blocks | Medium | Medium | 1 | every 2 blocks near | x1 |
+| High (really good viewing) | 256 chunks | 448 blocks | High | High | 1 | 1-2 blocks | x1.6 |
+| 5090 (very strong PCs) | 512 chunks | 960 blocks | Extreme | Extreme | 1 | every block out to 4-block columns | x3.2 |
 
-Changing one of those settings afterwards marks the preset **(custom)**. Clicking the preset button again
-resets it. You can also use `/vantage preset <low|medium|high|extreme|auto>`.
+Phones and weaker devices cap the reach and detail of each level so a high setting cannot melt them; the default
+is Medium on Snapdragon 8 Elite, Low / Lowest on weaker phones and High on PC. Changing an individual setting
+afterwards overrides that part; picking LOD Quality again resets them. `/vantage quality <lowest|low|medium|high|rtx_5090>`
+does the same from chat.
 
 ## Detail settings (like Distant Horizons)
 
-Each of these follows the preset until you change it. In the menu, the first position, **Preset (...)**, shows
-what the current preset picks.
+Each of these follows LOD Quality until you change it.
 
 - **Vertical quality:** how many separate layers each LOD column keeps (overhangs, caves, floating islands):
   Heightmap (surface only), Low (4), Medium (8), High (12), Extreme (20), Pixel art (32 at every distance).
@@ -94,11 +95,7 @@ changes it. Turn it off with **Zoom Detail Boost**.
 
 ## LOD quality
 
-Terrain you have not visited is generated from the world generator's height function. **LOD Quality** sets how
-closely that is sampled: *Fast* every 2 blocks near you and 4 further out, *Balanced* every 2 blocks out to
-8-block columns, *Fine* every single block near you. Presets pick it (Low = Fast, Medium = Balanced, High and
-Extreme = Fine; Auto = Fine on PC and Snapdragon 8 Elite). Raising it rebuilds the generated LODs once.
-Terrain you have loaded in the real world is always exact.
+Terrain you have not visited is generated from the world generator's height function; LOD Quality sets how closely it is sampled (see the table). Raising it rebuilds the generated LODs once. Terrain you have loaded in the real world is always exact.
 
 ## Looks
 
@@ -133,8 +130,7 @@ Open it any of these ways:
 The menu is laid out like Distant Horizons': tabs on top, a scrolling list with each option's name on the
 left and its control on the right (mouse wheel to scroll), and a description of the hovered option at the bottom.
 
-- **Quality:** quality preset, LODs on/off, LOD render distance, LOD quality (how accurately unexplored
-  terrain is generated: Fast / Balanced / Fine), drop-off distance, horizontal quality (drop-off speed), max
+- **Quality:** LOD quality (Lowest / Low / Medium / High / 5090), LODs on/off, LOD render distance, drop-off distance, horizontal quality (drop-off speed), max
   horizontal resolution, vertical quality, zoom detail boost
 - **Appearance:** block texture, shading, transparent water, water opacity, fog, cave culling
 - **Generation:** unexplored-terrain generator, fake trees, delete stored LODs
@@ -179,7 +175,7 @@ applies the changes immediately, and **Cancel** throws them away.
 | `/vantage config` | Open the settings menu |
 | `/vantage` or `/vantage stats` | Device profile, GPU memory, nodes drawn, draw calls, generator speed |
 | `/vantage distance <chunks>` | Set the LOD distance (16–1024) |
-| `/vantage preset <name>` | Pick a quality preset: low, medium, high, extreme, auto |
+| `/vantage quality <level>` | Pick LOD Quality: lowest, low, medium, high, rtx_5090 |
 | `/vantage toggle` | Turn LODs on or off |
 | `/vantage reload` | Reload `config/vantage.json` |
 | `/vantage purge` | Delete stored LODs for the current dimension and rebuild them |
@@ -191,14 +187,13 @@ applies the changes immediately, and **Cancel** throws them away.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `enabled` | `true` | Master switch |
-| `quality` | `AUTO` | Preset: `AUTO`, `LOW`, `MEDIUM`, `HIGH`, `EXTREME` |
-| `lodTexture` | preset | Block texture strength in percent (0 = flat colours, 100 = full textures) |
-| `shading` | preset | Wall-foot shading strength in percent |
+| `lodTexture` | LOD Quality | Block texture strength in percent (0 = flat colours, 100 = full textures) |
+| `shading` | LOD Quality | Wall-foot shading strength in percent |
 | `transparentWater` | `true` | See-through LOD water |
 | `waterOpacity` | auto | Water opacity in percent (auto = the water texture's own) |
 | `lodDistanceChunks` | auto | How far LODs reach |
 | `detailDistance` | auto | Blocks out to which full 1-block detail is kept; each level beyond doubles it |
-| `generationDetail` | preset | `FAST`, `BALANCED`, `FINE` |
+| `generationDetail` | device default | LOD Quality: `LOWEST`, `LOW`, `MEDIUM`, `HIGH`, `RTX_5090` |
 | `zoomDetail` | `true` | More LOD detail while zoomed in |
 | `generator` | `true` | Generate LODs for unexplored terrain (singleplayer) |
 | `fakeTrees` | `true` | Simplified tree canopies in generated forests |
@@ -206,9 +201,9 @@ applies the changes immediately, and **Cancel** throws them away.
 | `workerThreads` | auto | Background threads for generation and meshing |
 | `uploadBudgetKb` | auto | Max mesh upload per frame |
 | `maxGpuMemoryMb` | auto | Cap on GPU memory for LOD geometry |
-| `verticalQuality` | preset | `HEIGHT_MAP`, `LOW`, `MEDIUM`, `HIGH`, `EXTREME`, `PIXEL_ART` |
-| `dropoff` | preset | `LOWEST`, `LOW`, `MEDIUM`, `HIGH`, `EXTREME` |
-| `horizontalResolution` | preset | Finest detail in blocks: 1, 2, 4, 8 or 16 |
+| `verticalQuality` | LOD Quality | `HEIGHT_MAP`, `LOW`, `MEDIUM`, `HIGH`, `EXTREME`, `PIXEL_ART` |
+| `dropoff` | LOD Quality | `LOWEST`, `LOW`, `MEDIUM`, `HIGH`, `EXTREME` |
+| `horizontalResolution` | LOD Quality | Finest detail in blocks: 1, 2, 4, 8 or 16 |
 | `extendFog` | `true` | Move fog out to the LOD edge |
 | `throttleFrameMs` | auto | Pause background work while frames are slower than this |
 | `allowIndirectDraw` | `true` | Use GPU multi-draw-indirect when supported |
