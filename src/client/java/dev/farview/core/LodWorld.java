@@ -121,7 +121,7 @@ public final class LodWorld {
 			try {
 				NodeData before = n.data;
 				NodeData.Builder b = generator.generate(n.level, n.x, n.z, before, table, cfg.fakeTrees,
-					Columns.stored(n.level), cfg.rGenDetail.step(n.level));
+					Columns.stored(n.level), cfg.genStep(n.level));
 				synchronized (n) {
 					// Ingestion may have landed while we were generating: never overwrite real columns.
 					NodeData cur = n.data;
