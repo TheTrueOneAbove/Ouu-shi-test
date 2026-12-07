@@ -17,4 +17,14 @@ public final class Compat {
 		BiomeResolver resolver = generator.getBiomeSource().createUncachedResolver(random);
 		return resolver::getNoiseBiome;
 	}
+
+	public static net.minecraft.core.HolderLookup.Provider builtinRegistries() {
+		return net.minecraft.data.registries.VanillaRegistries.createWorldLookup();
+	}
+
+	@SuppressWarnings({"rawtypes", "unchecked"})
+	public static RandomState randomState(net.minecraft.world.level.levelgen.NoiseGeneratorSettings settings,
+			net.minecraft.core.HolderGetter reg, long seed) {
+		return RandomState.create(reg, seed, settings);
+	}
 }
