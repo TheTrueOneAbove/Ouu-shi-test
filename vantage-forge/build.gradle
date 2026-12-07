@@ -1,0 +1,46 @@
+plugins {
+    id 'eclipse'
+    id 'net.minecraftforge.gradle' version '[6.0,6.2)'
+}
+
+version = '0.1.0'
+group = 'dev.farview'
+archivesBaseName = 'Vantage-forge-1.20.1'
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(17)
+
+minecraft {
+    mappings channel: 'official', version: '1.20.1'
+    runs {
+        configureEach {
+            workingDirectory project.file('run')
+            mods { farview { source sourceSets.main } }
+        }
+        client {}
+    }
+}
+
+repositories { mavenCentral() }
+
+dependencies {
+    minecraft 'net.minecraftforge:forge:1.20.1-47.2.20'
+    // Embeddium's options API, only to compile the Video Settings page against (not bundled).
+    compileOnly files('libs/embeddium-0.3.31+mc1.20.1.jar')
+    // Oculus' Iris API, to know when a shader pack is on (compile only, not bundled).
+    compileOnly files('libs/oculus-1.8.0+mc1.20.1.jar')
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+jar {
+    manifest { attributes([
+        'Specification-Title': 'farview',
+        'Specification-Vendor': 'Vantage',
+        'Specification-Version': '1',
+        'Implementation-Title': project.name,
+        'Implementation-Version': project.jar.archiveVersion,
+        'Implementation-Vendor': 'Vantage'
+    ]) }
+}

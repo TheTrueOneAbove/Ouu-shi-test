@@ -1,0 +1,41 @@
+modLoader="javafml"
+loaderVersion="[47,)"
+license="MIT"
+
+[[mods]]
+modId="farview"
+version="${file.jarVersion}"
+displayName="Vantage"
+description='''
+Fast level-of-detail terrain far beyond the render distance, with an auto-generator that reads the world seed.
+Works with Embeddium (settings under Video Settings) and Oculus shader packs.
+'''
+authors="Vantage contributors"
+
+[[dependencies.farview]]
+modId="forge"
+mandatory=true
+versionRange="[47,)"
+ordering="NONE"
+side="CLIENT"
+
+[[dependencies.farview]]
+modId="minecraft"
+mandatory=true
+versionRange="[1.20.1,1.21)"
+ordering="NONE"
+side="CLIENT"
+
+[[dependencies.farview]]
+modId="embeddium"
+mandatory=false
+versionRange="[0.3,)"
+ordering="AFTER"
+side="CLIENT"
+
+[[dependencies.farview]]
+modId="oculus"
+mandatory=false
+versionRange="[1.6,)"
+ordering="AFTER"
+side="CLIENT"
