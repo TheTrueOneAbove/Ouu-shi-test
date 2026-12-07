@@ -384,9 +384,15 @@ public final class LodRenderer {
 		if (bytes > 0) {
 			off = allocate(bytes, cfg);
 			if (off < 0) return false;
-			backend.upload(off, backend.expand(m.data, m.quads));
+			java.nio.ByteBuffer data = backend.expand(m.data, m.quads);
 			int pad = (int) (Arena.round(bytes) - bytes);
-			if (pad > 0) backend.upload(off + bytes, ZEROS.duplicate().limit(pad));
+			if (pad > 0) {
+				// One write per node (data and zero padding together) keeps driver work and stalls down.
+				java.nio.ByteBuffer all = java.nio.ByteBuffer.allocateDirect(data.remaining() + pad).order(java.nio.ByteOrder.nativeOrder());
+				all.put(data.duplicate()).put(ZEROS.duplicate().limit(pad)).flip();
+				data = all;
+			}
+			backend.upload(off, data);
 		}
 		freeGpu(n);
 		n.gpuOffset = off;

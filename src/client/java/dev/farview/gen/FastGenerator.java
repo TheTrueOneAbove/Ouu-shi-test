@@ -7,6 +7,7 @@ import dev.farview.core.NodeData;
 import dev.farview.core.NodeKey;
 import dev.farview.core.Seg;
 import dev.farview.v.Compat;
+import dev.farview.v.TreeData;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.HolderLookup;
@@ -118,6 +119,7 @@ public final class FastGenerator {
 			return b;
 		}
 
+		TreeField tf = trees && s < 8 ? buildTrees(baseX, baseZ, span, biomes) : null;
 		int[] h = new int[g * g];
 		@SuppressWarnings("unchecked")
 		Holder<Biome>[] bio = new Holder[g * g];
@@ -145,7 +147,7 @@ public final class FastGenerator {
 				float slope = Math.max(Math.max(Math.abs(h00 - h10), Math.abs(h00 - h01)), Math.max(Math.abs(h11 - h10), Math.abs(h11 - h01))) / (k * s);
 				Holder<Biome> biome = bio[(fz < 0.5f ? j0 : j1) * g + (fx < 0.5f ? i0 : i1)];
 				int wx = baseX + cx * s + (s >> 1), wz = baseZ + cz * s + (s >> 1);
-				long[] segs = column(top, slope, biome, wx, wz, table, trees, s);
+				long[] segs = column(top, slope, biome, wx, wz, table, trees, s, tf);
 				b.set(col, Columns.limit(segs, maxSegs), NodeData.KNOWN);
 			}
 		}
@@ -162,7 +164,7 @@ public final class FastGenerator {
 		return minY;
 	}
 
-	private long[] column(int top, float slope, Holder<Biome> biome, int wx, int wz, BlockColors.Table table, boolean trees, int s) {
+	private long[] column(int top, float slope, Holder<Biome> biome, int wx, int wz, BlockColors.Table table, boolean trees, int s, TreeField tf) {
 		if (top < minY) return new long[0];
 		long[] out = new long[8];
 		int n = 0;
@@ -186,7 +188,7 @@ public final class FastGenerator {
 			int water = color(defaultFluid, table, biome, wx, wz);
 			out[n++] = Seg.make(seaLevel - 1, top + 1, water, 15, fluidLight(), matOf(defaultFluid, table), false, fluidTex(table));
 		} else if (trees && slope < 1.0f) {
-			n = trees(out, n, biome, top, wx, wz, table, s);
+			n = trees(out, n, biome, top, wx, wz, table, s, tf);
 		}
 		boolean lit = n == 0;
 		// Under water, sky light fades one level per block of depth, as in vanilla, so deep sea floors are
@@ -274,105 +276,145 @@ public final class FastGenerator {
 		return false;
 	}
 
-	private enum Shape { BLOB, CONE, FLAT }
+	private record Tree(int x, int z, int height, TreeData.Spec spec) {}
 
-	private record Species(float density, BlockState leaves, BlockState log, Shape shape, int minH, int maxH) {}
-
-	private Species species(Holder<Biome> biome, String path) {
-		if (tagged(biome, BiomeTags.IS_JUNGLE)) return new Species(path.contains("sparse") ? 0.35f : 0.8f, Blocks.JUNGLE_LEAVES.defaultBlockState(), Blocks.JUNGLE_LOG.defaultBlockState(), Shape.BLOB, 7, 14);
-		if (path.contains("pale_garden")) return new Species(0.7f, Blocks.PALE_OAK_LEAVES.defaultBlockState(), Blocks.PALE_OAK_LOG.defaultBlockState(), Shape.FLAT, 5, 8);
-		if (path.contains("dark_forest")) return new Species(0.9f, Blocks.DARK_OAK_LEAVES.defaultBlockState(), Blocks.DARK_OAK_LOG.defaultBlockState(), Shape.FLAT, 5, 8);
-		if (path.contains("cherry")) return new Species(0.45f, Blocks.CHERRY_LEAVES.defaultBlockState(), Blocks.CHERRY_LOG.defaultBlockState(), Shape.FLAT, 4, 7);
-		if (tagged(biome, BiomeTags.IS_TAIGA) || path.contains("grove")) {
-			boolean old = path.contains("old_growth");
-			return new Species(old ? 0.7f : 0.5f, Blocks.SPRUCE_LEAVES.defaultBlockState(), Blocks.SPRUCE_LOG.defaultBlockState(), Shape.CONE, 6, old ? 16 : 10);
-		}
-		if (path.contains("birch")) return new Species(0.6f, Blocks.BIRCH_LEAVES.defaultBlockState(), Blocks.BIRCH_LOG.defaultBlockState(), Shape.BLOB, 5, path.contains("old_growth") ? 12 : 8);
-		if (path.contains("mangrove")) return new Species(0.4f, Blocks.MANGROVE_LEAVES.defaultBlockState(), Blocks.MANGROVE_LOG.defaultBlockState(), Shape.FLAT, 4, 8);
-		if (path.contains("swamp")) return new Species(0.4f, Blocks.OAK_LEAVES.defaultBlockState(), Blocks.OAK_LOG.defaultBlockState(), Shape.FLAT, 4, 6);
-		if (tagged(biome, BiomeTags.IS_FOREST)) return new Species(path.contains("flower") ? 0.35f : 0.6f, Blocks.OAK_LEAVES.defaultBlockState(), Blocks.OAK_LOG.defaultBlockState(), Shape.BLOB, 4, 7);
-		if (tagged(biome, BiomeTags.IS_SAVANNA)) return new Species(0.12f, Blocks.ACACIA_LEAVES.defaultBlockState(), Blocks.ACACIA_LOG.defaultBlockState(), Shape.FLAT, 5, 8);
-		if (path.contains("plains") || path.contains("meadow")) return new Species(0.04f, Blocks.OAK_LEAVES.defaultBlockState(), Blocks.OAK_LOG.defaultBlockState(), Shape.BLOB, 4, 6);
-		return null;
+	/** Trees of the chunks around one node, bucketed by chunk for quick lookup. */
+	private static final class TreeField {
+		final java.util.HashMap<Long, java.util.ArrayList<Tree>> buckets = new java.util.HashMap<>();
 	}
 
-	private static final float[] BLOB_R = {2.3f, 2.3f, 2.2f, 1.6f, 1.1f};
-	private static final int CELL = 6;
+	private static long bucket(int cx, int cz) { return ((long) cx << 32) ^ (cz & 0xFFFFFFFFL); }
+
+	private static long mix(long seed, int cx, int cz) {
+		long h = seed ^ (cx * 0x9E3779B97F4A7C15L) ^ (cz * 0xC2B2AE3D27D4EB4FL);
+		h ^= h >>> 32;
+		h *= 0xBF58476D1CE4E5B9L;
+		h ^= h >>> 29;
+		return h;
+	}
 
 	/**
-	 * Fake trees, placed from the world seed: one candidate tree per 6x6 cell (jittered), each with a trunk and a
-	 * species-shaped canopy (round oak/birch/jungle, spruce cone, flat acacia/dark oak), so forests look like forests
-	 * instead of random blobs. Coarse columns (8+ blocks) just get an average canopy slab.
-	 * @return the new segment count
+	 * Seed-driven tree layout for the chunks around a node: for each chunk, the biome's real tree features (from the
+	 * game's world generation data) say how many trees of which species to grow; their positions and heights come from a
+	 * random generator seeded with the world seed and the chunk, so the layout is the same every time and every
+	 * player gets the same forest. Positions are uniform random per chunk, like vanilla's placement.
 	 */
-	private int trees(long[] out, int n, Holder<Biome> biome, int top, int wx, int wz, BlockColors.Table table, int s) {
-		if (biome == null || top < seaLevel) return n;
-		String path = biome.unwrapKey().map(k -> k.identifier().getPath()).orElse("");
-		Species sp = species(biome, path);
-		if (sp == null) return n;
-		int rgb = color(sp.leaves, table, biome, wx, wz);
-		int leafTex = table.tex(sp.leaves);
-		if (s >= 8) {
-			if (hash(wx, wz) % 1000 >= sp.density * 1000) return n;
-			int height = sp.minH + Math.floorMod(hash(wx * 7, wz * 13), sp.maxH - sp.minH + 1);
-			int canopy = Math.max(3, height * 2 / 3);
-			out[n++] = Seg.make(top + height, top + height - canopy + 1, rgb, 15, 0, Seg.MAT_LEAVES, false, leafTex);
-			return n;
-		}
-		// Clumpy density so forests have clearings and thick stands.
-		float clump = 0.45f + 1.1f * valueNoise(wx / 28.0f, wz / 28.0f);
-		float p = Math.min(1f, sp.density * 1.4f * clump);
-		int cx = Math.floorDiv(wx, CELL), cz = Math.floorDiv(wz, CELL);
-		int bestHi = Integer.MIN_VALUE, bestLo = 0, trunkTop = 0;
-		boolean onTrunk = false;
-		double slack = (s - 1) / 2.0;
-		for (int j = -1; j <= 1; j++) {
-			for (int i = -1; i <= 1; i++) {
-				int ix = cx + i, iz = cz + j;
-				int h = hash(ix * 31 + 7, iz * 17 + 3);
-				if ((h & 1023) / 1024f >= p) continue;
-				int tx = ix * CELL + 1 + ((h >> 10) & 3), tz = iz * CELL + 1 + ((h >> 12) & 3);
-				int height = sp.minH + ((h >> 14) & 0xFFFF) % (sp.maxH - sp.minH + 1);
-				double d = Math.max(0, Math.hypot(wx - tx, wz - tz) - slack);
-				int lo, hi;
-				switch (sp.shape) {
-					case CONE -> {
-						double r = 2.6;
-						if (d > r) continue;
-						lo = 3;
-						hi = (int) Math.floor(height + 1 - d * (height - 2) / r);
-						if (hi < lo) continue;
+	private TreeField buildTrees(int baseX, int baseZ, int span, Compat.BiomeSampler biomes) {
+		TreeField tf = new TreeField();
+		int cx0 = Math.floorDiv(baseX - 24, 16), cx1 = Math.floorDiv(baseX + span + 24, 16);
+		int cz0 = Math.floorDiv(baseZ - 24, 16), cz1 = Math.floorDiv(baseZ + span + 24, 16);
+		for (int cz = cz0; cz <= cz1; cz++) {
+			for (int cx = cx0; cx <= cx1; cx++) {
+				Holder<Biome> biome = biomes.get((cx * 16 + 8) >> 2, (seaLevel + 8) >> 2, (cz * 16 + 8) >> 2);
+				if (biome == null) continue;
+				java.util.List<TreeData.Spec> specs = TreeData.forBiome(biome.value());
+				if (specs.isEmpty()) continue;
+				net.minecraft.util.RandomSource r = net.minecraft.util.RandomSource.create(mix(seed, cx, cz));
+				for (TreeData.Spec sp : specs) {
+					int n = (int) sp.perChunk();
+					if (r.nextDouble() < sp.perChunk() - n) n++;
+					for (int i = 0; i < n; i++) {
+						int x = cx * 16 + r.nextInt(16), z = cz * 16 + r.nextInt(16);
+						int h = Math.max(2, sp.height().applyAsInt(r));
+						tf.buckets.computeIfAbsent(bucket(cx, cz), k -> new java.util.ArrayList<>()).add(new Tree(x, z, h, sp));
 					}
-					case FLAT -> {
-						if (d > 3.2) continue;
-						lo = height - 1;
-						hi = d <= 2.1 ? height + 1 : height;
-					}
-					default -> {
-						lo = Integer.MAX_VALUE;
-						hi = Integer.MIN_VALUE;
-						for (int k = 0; k < BLOB_R.length; k++) {
-							if (BLOB_R[k] >= d) {
-								lo = Math.min(lo, height - 3 + k);
-								hi = Math.max(hi, height - 3 + k);
-							}
-						}
-						if (hi == Integer.MIN_VALUE) continue;
-					}
-				}
-				if (d <= 0.5) onTrunk = true;
-				if (hi > bestHi) {
-					bestHi = hi;
-					bestLo = lo;
-					trunkTop = height;
 				}
 			}
 		}
-		if (bestHi == Integer.MIN_VALUE) return n;
-		out[n++] = Seg.make(top + bestHi, top + Math.max(1, bestLo), rgb, 15, 0, Seg.MAT_LEAVES, false, leafTex);
-		if (onTrunk && bestLo - 1 >= 1) {
-			BlockState log = sp.log;
-			out[n++] = Seg.make(top + bestLo - 1, top + 1, color(log, table, biome, wx, wz), 13, 0, Seg.MAT_SOLID, false, table.tex(log));
+		return tf;
+	}
+
+	/** Expected canopy coverage (0..1) of a biome, for coarse columns that cover many trees. */
+	private float coverage(Holder<Biome> biome) {
+		double cov = 0;
+		for (TreeData.Spec sp : TreeData.forBiome(biome.value())) {
+			double r = sp.radius() + 0.6;
+			cov += sp.perChunk() * Math.PI * r * r / 256.0;
+		}
+		return (float) Math.min(0.92, cov);
+	}
+
+	private static final float[] BLOB_R = {0.3f, 0.3f, 0.2f, -0.7f, -1.2f};
+
+	/**
+	 * Fake trees: a trunk and a species-shaped canopy for each tree in {@link #buildTrees}, so forests have the real
+	 * density and species mix of the biome. Coarse columns (8+ blocks) just get an average canopy slab.
+	 * @return the new segment count
+	 */
+	private int trees(long[] out, int n, Holder<Biome> biome, int top, int wx, int wz, BlockColors.Table table, int s, TreeField tf) {
+		if (biome == null || top < seaLevel) return n;
+		if (tf == null) {
+			// Coarse column: average canopy over the biome's main species.
+			java.util.List<TreeData.Spec> specs = TreeData.forBiome(biome.value());
+			if (specs.isEmpty() || hash(wx, wz) % 1000 >= coverage(biome) * 1000) return n;
+			TreeData.Spec best = specs.get(0);
+			for (TreeData.Spec sp : specs) if (sp.perChunk() > best.perChunk()) best = sp;
+			int height = Math.max(4, best.height().applyAsInt(net.minecraft.util.RandomSource.create(hash(wx * 7, wz * 13))));
+			int canopy = Math.max(3, height * 2 / 3);
+			int rgb = color(best.leaves(), table, biome, wx, wz);
+			out[n++] = Seg.make(top + height, top + height - canopy + 1, rgb, 15, 0, Seg.MAT_LEAVES, false, table.tex(best.leaves()));
+			return n;
+		}
+		double slack = (s - 1) / 2.0;
+		int bestHi = Integer.MIN_VALUE, bestLo = 0;
+		Tree bestTree = null, trunkTree = null;
+		int cx = Math.floorDiv(wx, 16), cz = Math.floorDiv(wz, 16);
+		for (int j = -1; j <= 1; j++) {
+			for (int i = -1; i <= 1; i++) {
+				java.util.ArrayList<Tree> list = tf.buckets.get(bucket(cx + i, cz + j));
+				if (list == null) continue;
+				for (int q = 0, m = list.size(); q < m; q++) {
+					Tree t = list.get(q);
+					double d = Math.max(0, Math.hypot(wx - t.x, wz - t.z) - slack);
+					TreeData.Spec sp = t.spec;
+					double R = sp.radius() + 0.4;
+					int height = t.height, lo, hi;
+					switch (sp.shape()) {
+						case TreeData.CONE -> {
+							double r = R + 0.6;
+							if (d > r) continue;
+							lo = 3;
+							hi = (int) Math.floor(height + 1 - d * (height - 2) / r);
+							if (hi < lo) continue;
+						}
+						case TreeData.FLAT -> {
+							double r = R + 0.8;
+							if (d > r) continue;
+							lo = height - 1;
+							hi = d <= R - 0.6 ? height + 1 : height;
+						}
+						default -> {
+							lo = Integer.MAX_VALUE;
+							hi = Integer.MIN_VALUE;
+							for (int k = 0; k < BLOB_R.length; k++) {
+								if (R + BLOB_R[k] >= d) {
+									lo = Math.min(lo, height - 3 + k);
+									hi = Math.max(hi, height - 3 + k);
+								}
+							}
+							if (hi == Integer.MIN_VALUE) continue;
+						}
+					}
+					if (d <= 0.5) trunkTree = t;
+					if (hi > bestHi) {
+						bestHi = hi;
+						bestLo = lo;
+						bestTree = t;
+					}
+				}
+			}
+		}
+		if (bestTree == null) return n;
+		TreeData.Spec sp = bestTree.spec;
+		out[n++] = Seg.make(top + bestHi, top + Math.max(1, bestLo), color(sp.leaves(), table, biome, wx, wz), 15, 0,
+			Seg.MAT_LEAVES, false, table.tex(sp.leaves()));
+		if (trunkTree != null) {
+			// The trunk runs from the ground up to where the trunk's own canopy starts.
+			int canopyLo = trunkTree == bestTree ? bestLo : Math.max(1, trunkTree.height - 3);
+			if (canopyLo - 1 >= 1) {
+				BlockState log = trunkTree.spec.log();
+				out[n++] = Seg.make(top + canopyLo - 1, top + 1, color(log, table, biome, wx, wz), 13, 0, Seg.MAT_SOLID, false, table.tex(log));
+			}
 		}
 		return n;
 	}

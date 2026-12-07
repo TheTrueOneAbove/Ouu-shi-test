@@ -27,7 +27,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 
 /**
- * FarView's tab in Video Settings (Sodium's settings screen), next to Iris and the rest. Only Sodium loads this
+ * Vantage's tab in Video Settings (Sodium's settings screen), next to Iris and the rest. Only Sodium loads this
  * class (through the "sodium:config_api_user" entrypoint), so FarView still runs without Sodium.
  */
 public final class SodiumConfig implements ConfigEntryPoint {
@@ -56,7 +56,7 @@ public final class SodiumConfig implements ConfigEntryPoint {
 	@Override
 	public void registerConfigLate(ConfigBuilder builder) {
 		this.b = builder;
-		ModOptionsBuilder m = builder.registerOwnModOptions().setName("FarView")
+		ModOptionsBuilder m = builder.registerOwnModOptions().setName("Vantage")
 			.setColorTheme(builder.createColorTheme().setBaseThemeRGB(0x4FA3E0))
 			.setVersion("1.0");
 		m.addPage(page("Quality",
