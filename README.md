@@ -196,7 +196,8 @@ applies the changes immediately, and **Cancel** throws them away.
 | --- | --- | --- |
 | `enabled` | `true` | Master switch |
 | `lodTexture` | LOD Quality | Block texture strength in percent (0 = flat colours, 100 = full textures) |
-| `shading` | LOD Quality | Wall-foot shading strength in percent |
+| `ambientOcclusion` | LOD Quality | `OFF`, `LOW`, `HIGH`: contact shadow where walls meet the ground |
+| `shading` | LOD Quality | Advanced: shading strength in percent (overridden by `ambientOcclusion`) |
 | `transparentWater` | `true` | See-through LOD water |
 | `waterOpacity` | auto | Water opacity in percent (auto = the water texture's own) |
 | `lodDistanceChunks` | auto | How far LODs reach |

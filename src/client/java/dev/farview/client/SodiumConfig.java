@@ -2,6 +2,7 @@ package dev.farview.client;
 
 import dev.farview.FarView;
 import dev.farview.config.FarViewConfig;
+import dev.farview.config.FarViewConfig.AO;
 import dev.farview.config.FarViewConfig.Dropoff;
 import dev.farview.config.FarViewConfig.GenDetail;
 import dev.farview.config.FarViewConfig.VerticalQuality;
@@ -97,8 +98,9 @@ public final class SodiumConfig implements ConfigEntryPoint {
 				intOpt("texture", "Block Textures", "How strongly real block textures show on LODs.", 0, 200, 10, 100,
 					() -> Math.round(cfg().rTextureStrength * 100), v -> cfg().lodTexture = v,
 					v -> Component.literal(v + "%"), null),
-				intOpt("shading", "Shading", "How strongly LOD faces are shaded.", 0, 100, 5, 100,
-					() -> Math.round(cfg().rShading * 100), v -> cfg().shading = v, v -> Component.literal(v + "%"), null)),
+				enumOpt("ao", "Ambient Occlusion", "Soft contact shadow where walls meet the ground. Off is free; Low is cheap; "
+					+ "High is the most detailed.", AO.class, AO.LOW, () -> cfg().rAO, v -> cfg().ambientOcclusion = v.name(),
+					v -> v.label, OptionImpact.LOW)),
 			group(
 				boolOpt("shadows", "LOD Shadows", "Let LODs cast shadows in shader packs (needs Iris).", true,
 					() -> cfg().lodShadows, v -> cfg().lodShadows = v),
@@ -138,7 +140,7 @@ public final class SodiumConfig implements ConfigEntryPoint {
 					v -> v == 0 ? Component.literal("Never") : Component.literal(v + " ms"), null),
 				boolOpt("adaptive", "Adaptive Quality", "Lowers LOD detail automatically when FPS drops below the target.", true,
 					() -> cfg().adaptiveQuality, v -> cfg().adaptiveQuality = v),
-				intOpt("fps", "Target FPS", "Frame rate Adaptive Quality aims for.", 20, 240, 5, 60,
+				intOpt("fps", "Target FPS", "Frame rate Adaptive Quality aims for.", 20, 360, 5, 120,
 					() -> cfg().targetFps, v -> cfg().targetFps = v, v -> Component.literal(v + " fps"), null),
 				boolOpt("indirect", "GPU Multi-draw", "Draws all LODs in a few GPU calls when supported. Turn off if a "
 					+ "phone driver shows glitches.", true, () -> cfg().allowIndirectDraw, v -> cfg().allowIndirectDraw = v))));

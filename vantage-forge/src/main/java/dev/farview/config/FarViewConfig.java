@@ -24,7 +24,7 @@ public final class FarViewConfig {
 	/** Lower LOD detail automatically when the frame rate drops below the target. */
 	public boolean adaptiveQuality = true;
 	/** Frame rate the adaptive quality aims for. */
-	public int targetFps = 60;
+	public int targetFps = 120;
 	/** Leave fences, bamboo, panes, ladders and other thin blocks out of LODs. */
 	public boolean autoSeed = true;
 	public boolean skipThinBlocks = true;
@@ -73,8 +73,10 @@ public final class FarViewConfig {
 	public boolean allowIndirectDraw = true;
 	/** Procedural block texture strength in percent (0 = flat colours); -1 = from the preset. */
 	public int lodTexture = -1;
-	/** Shading (soft occlusion at the foot of walls) strength in percent; -1 = from the preset. */
+	/** Shading strength in percent (advanced; the Ambient Occlusion setting overrides it); -1 = from LOD Quality. */
 	public int shading = -1;
+	/** Ambient occlusion (soft contact shadow where walls meet the ground): OFF, LOW or HIGH; empty = from LOD Quality. */
+	public String ambientOcclusion = "";
 	/** Draw LOD water see-through, so you can see the sea floor. */
 	public boolean transparentWater = true;
 	/** Water opacity in percent; -1 = auto (70). */
@@ -97,8 +99,28 @@ public final class FarViewConfig {
 	public transient long rQuadBudget;
 	public transient float rTextureStrength;
 	public transient float rShading;
+	public transient AO rAO;
 	public transient float rWaterOpacity;
 	public transient boolean rTransparentWater;
+
+	/** Ambient occlusion strength. OFF costs nothing: the shader skips it. */
+	public enum AO {
+		OFF("Off", 0), LOW("Low", 50), HIGH("High", 100);
+
+		public final String label;
+		final int pct;
+
+		AO(String label, int pct) { this.label = label; this.pct = pct; }
+
+		public static AO parse(String s) {
+			if (s != null) for (AO a : values()) if (a.name().equalsIgnoreCase(s.trim())) return a;
+			return null;
+		}
+
+		public static AO nearest(float strength) {
+			return strength < 0.25f ? OFF : (strength < 0.75f ? LOW : HIGH);
+		}
+	}
 
 	/** Layers kept per column, like Distant Horizons' vertical quality. */
 	public enum VerticalQuality {
@@ -133,8 +155,8 @@ public final class FarViewConfig {
 	public enum GenDetail {
 		//        label    chunks detail hres vertical                  dropoff           tex shade quadMul
 		LOWEST("Lowest",     48,  112, 4, VerticalQuality.LOW,      Dropoff.LOWEST,    0,   0, 0.5),
-		LOW("Low",           96,  224, 2, VerticalQuality.LOW,      Dropoff.LOW,      60,  50, 0.75),
-		MEDIUM("Medium",    160,  384, 1, VerticalQuality.MEDIUM,   Dropoff.MEDIUM,  100,  80, 1.0),
+		LOW("Low",           96,  224, 2, VerticalQuality.LOW,      Dropoff.LOW,      60,   0, 0.75),
+		MEDIUM("Medium",    160,  384, 1, VerticalQuality.MEDIUM,   Dropoff.MEDIUM,  100,  50, 1.0),
 		HIGH("High",        256,  640, 1, VerticalQuality.HIGH,     Dropoff.HIGH,    100, 100, 1.6),
 		RTX_5090("5090",    512, 1280, 1, VerticalQuality.EXTREME,  Dropoff.EXTREME, 100, 100, 3.2);
 
@@ -209,7 +231,7 @@ public final class FarViewConfig {
 	/** True when a visual setting overrides the LOD Quality level. */
 	public boolean customized() {
 		return lodDistanceChunks > 0 || detailDistance > 0 || lodTexture >= 0 || shading >= 0
-			|| !verticalQuality.isEmpty() || !dropoff.isEmpty() || horizontalResolution > 0;
+			|| !ambientOcclusion.isEmpty() || !verticalQuality.isEmpty() || !dropoff.isEmpty() || horizontalResolution > 0;
 	}
 
 	/** Pick a LOD Quality level: the individual visual settings go back to following it. */
@@ -219,6 +241,7 @@ public final class FarViewConfig {
 		detailDistance = -1;
 		lodTexture = -1;
 		shading = -1;
+		ambientOcclusion = "";
 		verticalQuality = "";
 		dropoff = "";
 		horizontalResolution = -1;
@@ -292,7 +315,9 @@ public final class FarViewConfig {
 		Dropoff drop = g.dropoff;
 		int hres = g.hres;
 		rTextureStrength = net.minecraft.util.Mth.clamp(lodTexture >= 0 ? lodTexture : texture, 0, 200) / 100f;
-		rShading = net.minecraft.util.Mth.clamp(shading >= 0 ? shading : shade, 0, 100) / 100f;
+		AO ao = AO.parse(ambientOcclusion);
+		rShading = ao != null ? ao.pct / 100f : net.minecraft.util.Mth.clamp(shading >= 0 ? shading : shade, 0, 100) / 100f;
+		rAO = AO.nearest(rShading);
 		rWaterOpacity = net.minecraft.util.Mth.clamp(waterOpacity >= 0 ? waterOpacity : 73, 10, 100) / 100f;
 		rTransparentWater = transparentWater && waterOpacity < 100;
 		rVertical = VerticalQuality.parse(verticalQuality, vq);
