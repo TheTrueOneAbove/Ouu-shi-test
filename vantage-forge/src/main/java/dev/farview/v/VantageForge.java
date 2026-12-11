@@ -198,6 +198,11 @@ public final class VantageForge {
 				r.backend().deviceName(), r.backend().backendName(),
 				r.arena().used() / 1048576.0, r.arena().size() / 1048576.0,
 				r.statDrawn, r.statCulled, r.statCommands, r.statQuads / 1e6, r.statUploadsKb));
+			StringBuilder lv = new StringBuilder("nodes per level (nearest block): ");
+			for (int i = 0; i < r.statLevelNodes.length; i++) {
+				if (r.statLevelNodes[i] > 0) lv.append(String.format("L%d %d (%.0f)  ", i, r.statLevelNodes[i], r.statLevelNear[i]));
+			}
+			say(lv.toString());
 		}
 		if (w != null) {
 			long gen = w.generatedNodes.get();

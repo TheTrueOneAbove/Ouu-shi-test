@@ -3,6 +3,7 @@ package dev.farview.v;
 import com.google.common.collect.ImmutableList;
 import dev.farview.FarView;
 import dev.farview.config.FarViewConfig;
+import dev.farview.config.FarViewConfig.AO;
 import dev.farview.config.FarViewConfig.Dropoff;
 import dev.farview.config.FarViewConfig.GenDetail;
 import dev.farview.config.FarViewConfig.VerticalQuality;
@@ -88,8 +89,8 @@ public final class EmbeddiumPage {
 				v -> cfg().waterOpacity = v, v -> Component.literal(v + "%"), null),
 			intOpt("Block Textures", "How strongly real block textures show on LODs.", 0, 200, 10, () -> Math.round(cfg().rTextureStrength * 100),
 				v -> cfg().lodTexture = v, v -> Component.literal(v + "%"), null),
-			intOpt("Shading", "How strongly LOD faces are shaded.", 0, 100, 5, () -> Math.round(cfg().rShading * 100),
-				v -> cfg().shading = v, v -> Component.literal(v + "%"), null),
+			enumOpt("Ambient Occlusion", "Soft contact shadow where walls meet the ground. Off is free; Low is cheap; High is the most detailed.",
+				AO.class, () -> cfg().rAO, v -> cfg().ambientOcclusion = v.name(), v -> v.label, OptionImpact.LOW),
 			boolOpt("Extend Fog to LOD Edge", "Moves the distance fog out to the end of the LODs.", () -> cfg().extendFog, v -> cfg().extendFog = v),
 			boolOpt("Zoom Detail", "More LOD detail while zoomed in.", () -> cfg().zoomDetail, v -> cfg().zoomDetail = v)));
 		groups.add(group(
@@ -110,7 +111,7 @@ public final class EmbeddiumPage {
 			intOpt("GPU Memory Cap", "Most GPU memory LOD geometry may use.", 64, 4096, 64,
 				() -> (int) (cfg().rMaxGpuBytes >> 20), v -> cfg().maxGpuMemoryMb = v, v -> Component.literal(v + " MB"), null),
 			boolOpt("Adaptive Quality", "Lowers LOD detail automatically when FPS drops below the target.", () -> cfg().adaptiveQuality, v -> cfg().adaptiveQuality = v),
-			intOpt("Target FPS", "Frame rate Adaptive Quality aims for.", 20, 240, 5, () -> cfg().targetFps, v -> cfg().targetFps = v,
+			intOpt("Target FPS", "Frame rate Adaptive Quality aims for.", 20, 360, 5, () -> cfg().targetFps, v -> cfg().targetFps = v,
 				v -> Component.literal(v + " fps"), null)));
 		return new OptionPage(Component.literal("Vantage"), ImmutableList.copyOf(groups));
 	}

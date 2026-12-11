@@ -53,6 +53,9 @@ public final class LodRenderer {
 
 	// Stats
 	public int statDrawn, statCulled, statCommands, statUploadsKb;
+	/** Drawn nodes per LOD level and the distance of the nearest one: shows where coarse detail starts. */
+	public final int[] statLevelNodes = new int[NodeKey.MAX_LEVEL + 1];
+	public final double[] statLevelNear = new double[NodeKey.MAX_LEVEL + 1];
 	public long statQuads;
 
 	public LodRenderer(RenderBackend backend) {
@@ -274,7 +277,7 @@ public final class LodRenderer {
 		double ft = FarView.frameTimeMs();
 		double qr = (double) statQuads / Math.max(1, cfg.rQuadBudget);
 		double s = quality;
-		if (ft > target * 1.3 || qr > 1.15) s -= qr > 1.6 ? 0.2 : 0.1;
+		if (ft > target * 1.2 || qr > 1.15) s -= qr > 1.6 ? 0.2 : 0.1;
 		else if (ft < target * 1.05 && qr < 0.8) s += 0.05;
 		quality = net.minecraft.util.Mth.clamp(Math.round(s * 10) / 10.0, 0.1, 1.0);
 	}
@@ -519,6 +522,8 @@ public final class LodRenderer {
 		cmdTag = 4;
 		int cmd = 0;
 		statDrawn = 0;
+		java.util.Arrays.fill(statLevelNodes, 0);
+		java.util.Arrays.fill(statLevelNear, Double.MAX_VALUE);
 		statCulled = 0;
 		statQuads = 0;
 		batchCount = 0;
@@ -536,6 +541,8 @@ public final class LodRenderer {
 			}
 			d.lastDrawnFrame = frame;
 			statDrawn++;
+			statLevelNodes[d.level]++;
+			statLevelNear[d.level] = Math.min(statLevelNear[d.level], horizDist(d.level, d.x, d.z));
 			visMask[i] = (maxY > 0 ? 1 : 0)   // DOWN faces are visible from below
 				| (minY < 0 ? 2 : 0)          // UP faces visible from above
 				| (maxZ > 0 ? 4 : 0)          // NORTH (-Z) faces visible when the camera is at smaller z
