@@ -120,7 +120,10 @@ public final class LodRenderer {
 		double aspect = (double) mc.getWindow().getWidth() / Math.max(1, mc.getWindow().getHeight());
 		halfView = Math.atan(Math.tan(Math.toRadians(FarView.fov()) / 2) * aspect) + 0.35;
 		govern(cfg);
-		double detail = cfg.rDetailDistance * zoomBoost(cfg);
+		// Voxy-style: detail follows on-screen size. A taller screen (in pixels per radian) shows each block bigger,
+		// so it gets proportionally more detail; never less than configured, so small phone screens keep near detail.
+		double px = mc.getWindow().getHeight() / (2 * Math.tan(Math.toRadians(baseFov) / 2)); // zoom is in zoomBoost
+		double detail = cfg.rDetailDistance * zoomBoost(cfg) * net.minecraft.util.Mth.clamp(Math.round(px / 771.0 * 4) / 4.0, 1.0, 2.0);
 		clipRadius = Math.max(0, (mc.options.getEffectiveRenderDistance() - 1) * 16);
 		growth = cfg.rDropoff.growth;
 		minLevel = cfg.rMinLevel;
@@ -232,6 +235,13 @@ public final class LodRenderer {
 		return Math.sqrt(dx * dx + dz * dz);
 	}
 
+	/** 3D distance from the camera to the node's box; height is known once it has geometry, else 0 (finer, safe). */
+	private double boxDist(LodNode n, double horiz) {
+		if (n.gpuVersion < 0 || n.meshEmpty) return horiz;
+		double dy = Math.max(0, Math.max(n.minY - camY, camY - n.maxY));
+		return Math.sqrt(horiz * horiz + dy * dy);
+	}
+
 	private double farthestCorner(int level, int x, int z) {
 		int span = NodeKey.span(level);
 		double minX = (double) x * span, minZ = (double) z * span;
@@ -313,9 +323,9 @@ public final class LodRenderer {
 
 	private void select(LodWorld world, int level, int x, int z, int lodRadius, double detail) {
 		if (covered(level, x, z, lodRadius)) return;
-		double dist = horizDist(level, x, z);
 		long key = NodeKey.of(level, x, z);
 		LodNode n = world.node(key);
+		double hd = horizDist(level, x, z), dist = boxDist(n, hd);
 		double prio = dist / NodeKey.span(level);
 
 		// Hysteresis: once split, a node only merges back 15% further out, so walking along the boundary does
@@ -331,7 +341,7 @@ public final class LodRenderer {
 				LodNode c = world.node(NodeKey.of(level - 1, cx, cz));
 				if (!drawable(c)) {
 					ready = false;
-					world.request(c, horizDist(level - 1, cx, cz) / NodeKey.span(level - 1));
+					world.request(c, boxDist(c, horizDist(level - 1, cx, cz)) / NodeKey.span(level - 1));
 				}
 			}
 			if (ready) {
@@ -343,7 +353,7 @@ public final class LodRenderer {
 		world.request(n, prio);
 		if (drawable(n) && !n.meshEmpty) {
 			draw.add(n);
-			drawClip.add(clipRadius > 0 && dist < clipRadius);
+			drawClip.add(clipRadius > 0 && hd < clipRadius);
 		}
 	}
 
@@ -529,6 +539,7 @@ public final class LodRenderer {
 		batchCount = 0;
 		// Frustum test once per node; 0 = culled, otherwise bits of visible face groups.
 		if (visMask.length < n) visMask = new int[Math.max(n, visMask.length * 2)];
+		long nowMs = System.currentTimeMillis();
 		for (int i = 0; i < n; i++) {
 			LodNode d = draw.get(i);
 			float minX = (float) (d.minBlockX() - camX), minZ = (float) (d.minBlockZ() - camZ);
@@ -540,6 +551,7 @@ public final class LodRenderer {
 				continue;
 			}
 			d.lastDrawnFrame = frame;
+			d.lastTouched = nowMs; // on screen: never evicted by the memory cap
 			statDrawn++;
 			statLevelNodes[d.level]++;
 			statLevelNear[d.level] = Math.min(statLevelNear[d.level], horizDist(d.level, d.x, d.z));

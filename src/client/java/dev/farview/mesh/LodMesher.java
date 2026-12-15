@@ -40,7 +40,7 @@ public final class LodMesher {
 	private LodMesher() {}
 
 	/** Growable quad lists, one per face, reused per thread. */
-	private static final class Lists {
+	static final class Lists {
 		final long[][] a = new long[GROUPS][];
 		final long[][] b = new long[GROUPS][];
 		final int[] n = new int[GROUPS];
@@ -117,7 +117,15 @@ public final class LodMesher {
 			}
 		}
 
-		if (!tiled) for (int f = NORTH; f <= EAST; f++) mergeSides(L, f);
+		if (!tiled) {
+			for (int f = NORTH; f <= EAST; f++) mergeRuns(L, f, f <= SOUTH, true);
+			// Flat faces the greedy pass did not cover (ground under tree canopies and overhangs, undersides of
+			// leaves and ledges): join rows along x, then stack equal rows along z.
+			for (int f = DOWN; f <= UP; f++) {
+				mergeRuns(L, f, true, true);
+				mergeRuns(L, f, false, false);
+			}
+		}
 		int total = 0;
 		for (int f = 0; f < GROUPS; f++) total += L.n[f];
 		int[] counts = L.n.clone();
@@ -137,15 +145,16 @@ public final class LodMesher {
 	}
 
 	/**
-	 * Joins neighbouring wall pieces of the same height and look into one wide quad (up to 63 columns). Cliffs and
-	 * hillsides are mostly long runs, so this removes a large share of all quads, which is what costs frame time
-	 * on phones.
+	 * Joins neighbouring quads of one face group that line up and look the same into one longer quad (up to 63).
+	 * Cliffs, hillsides and forest floors are mostly long runs, so this removes a large share of all quads, which
+	 * is what costs frame time on phones.
+	 * @param alongX run direction: x (else z); the other horizontal axis and y must match
+	 * @param sizeW  the run length is the quad's width field (else its height field)
 	 */
-	private static void mergeSides(Lists L, int f) {
+	static void mergeRuns(Lists L, int f, boolean alongX, boolean sizeW) {
 		int n = L.n[f];
 		if (n < 2) return;
 		long[] a = L.a[f], b = L.b[f];
-		boolean alongX = f <= SOUTH;
 		long[] keys = new long[n];
 		for (int i = 0; i < n; i++) {
 			long first = a[i];
@@ -154,6 +163,8 @@ public final class LodMesher {
 			keys[i] = ((plane & 63) << 48) | (y << 32) | ((along & 31) << 27) | i;
 		}
 		java.util.Arrays.sort(keys);
+		long sizeMask = sizeW ? 0x3FL : 0xFFFFL << 16;
+		int shift = sizeW ? 0 : 16;
 		long[] oa = new long[n], ob = new long[n];
 		int m = 0;
 		long lineMask = ~((1L << 27) - 1) & ~(31L << 27);
@@ -166,16 +177,18 @@ public final class LodMesher {
 			int along = (int) ((key >>> 27) & 31);
 			long fa = a[i], fb = b[i];
 			if (runHead >= 0 && line == prevLine && along == runAlong + runW && runW < 63
-				&& ((fb ^ ob[runHead]) & ~0x3FL) == 0 && ((fa ^ oa[runHead]) >>> 48) == 0) {
-				runW++;
-				ob[runHead] = (ob[runHead] & ~0x3FL) | runW;
-				continue;
+				&& ((fb ^ ob[runHead]) & ~sizeMask) == 0 && ((fa ^ oa[runHead]) >>> 48) == 0) {
+				runW += (int) ((fb & sizeMask) >>> shift);
+				if (runW <= 63) {
+					ob[runHead] = (ob[runHead] & ~sizeMask) | ((long) runW << shift);
+					continue;
+				}
 			}
 			oa[m] = fa;
 			ob[m] = fb;
 			runHead = m++;
 			runAlong = along;
-			runW = (int) (fb & 0x3F);
+			runW = (int) ((fb & sizeMask) >>> shift);
 			prevLine = line;
 		}
 		L.a[f] = oa;

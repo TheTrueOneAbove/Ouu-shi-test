@@ -95,6 +95,8 @@ public final class LodWorld {
 
 	private void load(LodNode n) {
 		if (closed) return;
+		// The camera moved on and the node was evicted while queued: don't generate data nobody will see.
+		if (n.removed) return;
 		try {
 			load0(n);
 		} catch (Throwable e) {
@@ -340,7 +342,8 @@ public final class LodWorld {
 	private void maintain0(int lodRadius, double detailDistance, double growth) {
 		if (closed) return;
 		long now = System.currentTimeMillis();
-		List<LodNode> drop = new ArrayList<>();
+		List<LodNode> drop = new ArrayList<>(), spare = new ArrayList<>();
+		long budget = FarView.config().rMaxCpuBytes, used = 0;
 		for (LodNode n : nodes.values()) {
 			if (n.dirty) {
 				n.dirty = false;
@@ -352,7 +355,22 @@ public final class LodWorld {
 			double dz = Math.max(0, Math.abs(n.minBlockZ() + half - camZ) - half);
 			double dist = Math.sqrt(dx * dx + dz * dz);
 			double keep = Math.min(lodRadius + 512.0, detailDistance * 2.0 * Math.pow(growth, n.level)) + n.span() * 2.0;
-			if (dist > keep && now - n.lastTouched > 10_000 && n.state.get() != LodNode.LOADING && !n.meshQueued.get()) {
+			boolean idle = n.state.get() != LodNode.LOADING && !n.meshQueued.get();
+			if (dist > keep && now - n.lastTouched > 10_000 && idle) {
+				drop.add(n);
+				continue;
+			}
+			NodeData d = n.data;
+			if (d != null) used += d.bytes();
+			if (now - n.lastTouched > 3_000 && idle) spare.add(n);
+		}
+		// Hard memory cap: past it, drop the farthest nodes not used in the last few seconds (they stay on disk).
+		if (used > budget) {
+			spare.sort((a, b) -> Double.compare(camDist(b), camDist(a)));
+			for (LodNode n : spare) {
+				if (used <= budget * 0.9) break;
+				NodeData d = n.data;
+				if (d != null) used -= d.bytes();
 				drop.add(n);
 			}
 		}
@@ -364,6 +382,13 @@ public final class LodWorld {
 		}
 		storage.flush();
 		if (!drop.isEmpty()) epoch.incrementAndGet();
+	}
+
+	private double camDist(LodNode n) {
+		double half = n.span() / 2.0;
+		double dx = Math.max(0, Math.abs(n.minBlockX() + half - camX) - half);
+		double dz = Math.max(0, Math.abs(n.minBlockZ() + half - camZ) - half);
+		return Math.sqrt(dx * dx + dz * dz);
 	}
 
 	public void close() {

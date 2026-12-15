@@ -110,6 +110,9 @@ public final class EmbeddiumPage {
 				() -> (int) (cfg().rUploadBudget / 1024), v -> cfg().uploadBudgetKb = v, v -> Component.literal(v + " KB"), null),
 			intOpt("GPU Memory Cap", "Most GPU memory LOD geometry may use.", 64, 4096, 64,
 				() -> (int) (cfg().rMaxGpuBytes >> 20), v -> cfg().maxGpuMemoryMb = v, v -> Component.literal(v + " MB"), null),
+			intOpt("Memory Limit", "Most RAM LOD data may keep; far, off-screen LODs are freed first. 0 = Auto (matches the GPU Memory Cap).", 0, 4096, 64,
+				() -> Math.max(0, cfg().maxRamMb), v -> cfg().maxRamMb = v == 0 ? -1 : v,
+				v -> v == 0 ? Component.literal("Auto") : Component.literal(v + " MB"), null),
 			boolOpt("Adaptive Quality", "Lowers LOD detail automatically when FPS drops below the target.", () -> cfg().adaptiveQuality, v -> cfg().adaptiveQuality = v),
 			intOpt("Target FPS", "Frame rate Adaptive Quality aims for.", 20, 360, 5, () -> cfg().targetFps, v -> cfg().targetFps = v,
 				v -> Component.literal(v + " fps"), null)));

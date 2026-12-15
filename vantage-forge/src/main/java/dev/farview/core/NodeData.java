@@ -35,6 +35,12 @@ public final class NodeData {
 	private volatile NodeData limitedView;
 	private volatile int limitedFor = -1;
 
+	/** Approximate heap size, including the cached reduced copy. */
+	public long bytes() {
+		NodeData v = limitedView;
+		return 96L + segs.length * 8L + offsets.length * 4L + flags.length + (v != null && v != this ? v.segs.length * 8L : 0);
+	}
+
 	NodeData(int[] offsets, long[] segs, byte[] flags) {
 		this.offsets = offsets;
 		this.segs = segs;

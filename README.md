@@ -44,7 +44,7 @@ mechanism Iris offers every mod.
   everything out at the vanilla render distance (`far`), which can hide distant LODs.
 - LODs cast shadows into the pack's shadow map (through Iris' shadow callback and the pack's own shadow
   program). Only LODs outside the real chunks are drawn there, so there is no double shadowing; they are
-  limited to what is in view, and water casts none. Turn it off with **LOD Shadows** (Appearance tab) if it
+  limited to what is in view, and water casts none. Turn it off with **LOD Shadows** (Look page) if it
   costs too much FPS.
 - LOD water is drawn in the shader pack's water (translucent) phase and carries the pack's own water id
   (from its `block.properties`), so the pack's water shader (waves, reflections) applies to it. (Drawing it in the opaque phase is what caused the `no attachment group for terrain_translucent`
@@ -140,9 +140,10 @@ left and its control on the right (mouse wheel to scroll), and a description of 
 
 - **Quality:** LOD quality (Lowest / Low / Medium / High / 5090), LODs on/off, LOD render distance, drop-off distance, horizontal quality (drop-off speed), max
   horizontal resolution, vertical quality, zoom detail boost
-- **Appearance:** block texture, shading, transparent water, water opacity, fog, cave culling
-- **Generation:** unexplored-terrain generator, fake trees, delete stored LODs
-- **Performance:** worker threads, upload per frame, GPU memory cap, pause threshold, GPU multi-draw
+- **Look:** block textures, ambient occlusion, transparent water, water opacity, LOD shadows, fog, zoom detail
+- **Seed Generation:** LOD lighting, skip thin blocks, fetch server seed, world border limit, fake trees, cave culling
+- **Performance:** worker threads, upload per frame, GPU memory cap, memory (RAM) limit, pause threshold,
+  adaptive quality, target FPS, GPU multi-draw
 
 Every slider has an **Auto** position that picks the best value for your device. **Done** saves and
 applies the changes immediately, and **Cancel** throws them away.
@@ -210,6 +211,7 @@ applies the changes immediately, and **Cancel** throws them away.
 | `workerThreads` | auto | Background threads for generation and meshing |
 | `uploadBudgetKb` | auto | Max mesh upload per frame |
 | `maxGpuMemoryMb` | auto | Cap on GPU memory for LOD geometry |
+| `maxRamMb` | auto (-1) | Cap on RAM for LOD data; far, off-screen LODs are freed first. Auto = the GPU cap |
 | `verticalQuality` | LOD Quality | `HEIGHT_MAP`, `LOW`, `MEDIUM`, `HIGH`, `EXTREME`, `PIXEL_ART` |
 | `dropoff` | LOD Quality | `LOWEST`, `LOW`, `MEDIUM`, `HIGH`, `EXTREME` |
 | `horizontalResolution` | LOD Quality | Finest detail in blocks: 1, 2, 4, 8 or 16 |
@@ -258,7 +260,18 @@ Jars are written to `build/libs/`. Shared code lives in `src/client/java`. The s
 
 ## Latest changes
 
-- **Video Settings tab:** with Sodium installed, Vantage has its own tab in Video Settings (Quality, Appearance, Generation, Performance pages), like Iris. The Mod Menu button and `/vantage` still open the standalone menu.
+- **Seed generation ~28x faster (26.3):** column heights come from one batched sample of the world's real noise
+  per LOD node (about 930 ms down to 33 ms for a 1-block node), with exactly the same heights as vanilla.
+  26.2 and Forge keep per-column sampling (their game versions lack the batched noise API).
+- **Voxy-style detail selection:** detail follows how big terrain looks on screen: 3D distance (terrain far below
+  or above you gets coarser) and screen resolution (1440p/4K get up to 2x more detail, never less than set).
+- **Fewer triangles:** ground under tree canopies, overhangs and leaf undersides are merged into large quads,
+  like walls and open ground already were.
+- **No RAM creep:** a hard memory limit (Memory Limit setting) frees far, off-screen LODs first; removed LODs skip
+  queued loads; tree data from old worlds is released.
+- **Trees:** ragged canopy edges, stepped spruces, 2x2 trunks for giant trees.
+
+- **Video Settings tab:** with Sodium installed, Vantage has its own tab in Video Settings (Quality, Look, Seed Generation, Performance pages), like Iris. The Mod Menu button and `/vantage` still open the standalone menu.
 - **Hole fix:** with a low vanilla render distance, LODs now also fill the area directly below you when you are high up (vanilla's render distance is spherical, so the terrain under you is out of its range).
 - **World border:** LODs stop at the world border (setting: Limit to World Border).
 - **Quality:** higher default detail distances for every preset, finer generation on Medium and up, faster default uploads on Snapdragon 8 Elite.
