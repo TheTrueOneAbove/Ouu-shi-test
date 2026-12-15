@@ -262,7 +262,8 @@ Jars are written to `build/libs/`. Shared code lives in `src/client/java`. The s
 
 - **Seed generation ~28x faster (26.3):** column heights come from one batched sample of the world's real noise
   per LOD node (about 930 ms down to 33 ms for a 1-block node), with exactly the same heights as vanilla.
-  26.2 and Forge keep per-column sampling (their game versions lack the batched noise API).
+  26.2 and Forge 1.20.1 use vanilla's own chunk interpolation shared across each chunk's columns: about 33x
+  faster at 1-block detail (2.1 s down to 64 ms per node), 15x at 2 blocks, 5x at 4 blocks, same heights as vanilla.
 - **Voxy-style detail selection:** detail follows how big terrain looks on screen: 3D distance (terrain far below
   or above you gets coarser) and screen resolution (1440p/4K get up to 2x more detail, never less than set).
 - **Fewer triangles:** ground under tree canopies, overhangs and leaf undersides are merged into large quads,
