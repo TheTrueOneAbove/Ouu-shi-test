@@ -234,17 +234,7 @@ public final class FarView {
 				LOG.info("FarView: block list changed since these LODs were saved; rebuilding them");
 				storage.purge();
 			}
-			// Terrain generated with a coarser sampling than the setting now asks for is rebuilt (real chunks you
-			// have visited are scanned again as they load).
-			Path gf = storage.root().resolve("gen.txt");
-			int wantGen = config.rGenDetail.ordinal() + (config.rMinLevel == 0 ? 10 : config.rMinLevel == 1 ? 5 : 0);
-			int haveGen = java.nio.file.Files.exists(gf) ? Integer.parseInt(java.nio.file.Files.readString(gf).trim()) : -1;
-			if (haveGen >= 0 && haveGen < wantGen) {
-				LOG.info("FarView: generation detail increased; rebuilding generated LODs");
-				storage.purge();
-			}
 			java.nio.file.Files.createDirectories(storage.root());
-			java.nio.file.Files.writeString(gf, Integer.toString(Math.max(haveGen < wantGen ? wantGen : haveGen, wantGen)));
 			java.nio.file.Files.writeString(f, want);
 		} catch (Exception e) {
 			LOG.warn("FarView: could not check the block palette", e);
@@ -301,10 +291,18 @@ public final class FarView {
 			dev.farview.color.BlockColors.invalidate();
 		}
 		fresh.resolve(DeviceProfile.get());
+		FarViewConfig old = config;
 		config = fresh;
 		// Give the renderer another chance after a settings change.
 		rendererFailed = false;
 		Minecraft mc = Minecraft.getInstance();
+		// Most settings apply live: only reopen when the world or the thread count must change (each reopen
+		// rebuilds every LOD in memory and on the GPU).
+		if (world != null && mc.level == worldLevel && config.enabled && old.rWorkers == config.rWorkers
+			&& old.rMaxGpuBytes == config.rMaxGpuBytes) {
+			world.remeshAll();
+			return;
+		}
 		closeWorld();
 		if (workers != null) {
 			workers.shutdown();

@@ -61,6 +61,11 @@ public final class SodiumConfig implements ConfigEntryPoint {
 			.setVersion("1.0");
 		m.addPage(page("Quality",
 			group(
+				enumOpt("device", "Device Preset", "Sets threads, memory, upload speed, FPS protection and quality for your "
+					+ "device in one go. Potato: weakest phones. Low-end: older phones. Mid-range: most phones and laptops. "
+					+ "High-end: gaming PCs. Auto picks one for your hardware.", FarViewConfig.Device.class,
+					FarViewConfig.Device.AUTO, () -> FarViewConfig.Device.parse(cfg().devicePreset),
+					v -> cfg().applyDevice(v), v -> v.label, OptionImpact.HIGH),
 				enumOpt("lodquality", "LOD Quality", "The master detail scale. Lowest: minimal detail, best FPS. Low: better. "
 					+ "Medium: balanced view and FPS. High: really good viewing. 5090: insane detail for very strong PCs. "
 					+ "Sets render distance, detail distance, resolution, vertical quality and drop-off; changing one of "
@@ -120,7 +125,7 @@ public final class SodiumConfig implements ConfigEntryPoint {
 					() -> cfg().autoSeed, v -> cfg().autoSeed = v),
 				boolOpt("border", "Limit to World Border", "LODs never extend past the world border.", true,
 					() -> cfg().limitToWorldBorder, v -> cfg().limitToWorldBorder = v),
-				boolOpt("trees", "Fake Trees", "Adds simplified tree canopies to generated forests.", true,
+				boolOpt("trees", "Fake Trees", "Grows trees in generated terrain with the game's own tree shapes.", true,
 					() -> cfg().fakeTrees, v -> cfg().fakeTrees = v),
 				boolOpt("caves", "Cave Culling", "Fills underground air pockets so they cost no triangles.", true,
 					() -> cfg().caveCulling, v -> cfg().caveCulling = v))));

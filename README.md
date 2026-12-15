@@ -52,6 +52,22 @@ mechanism Iris offers every mod.
 - Iris only supports the OpenGL backend, so this mode is OpenGL only.
 - On 26.2, LODs are drawn as normal and are not shader-pack aware.
 
+## Device Preset
+
+**Device Preset** (top of the Quality page) sets threads, memory, upload speed, FPS protection and the default quality in one go:
+
+| Preset | Threads | LOD RAM / GPU | Upload per frame | Workers pause above | Default quality |
+|---|---|---|---|---|---|
+| Potato | 1 | 96 MB | 256 KB | 30 ms frames | Lowest |
+| Low-end | 2 | 160 MB | 512 KB | 24 ms frames | Low |
+| Mid-range | 2 | 320 MB | 1 MB | 18 ms frames | Medium |
+| High-end | 3–8 | 1 GB | 4 MB | 12 ms frames | High |
+| Auto | detected from your hardware | | | | |
+
+LOD data never takes more than a quarter of the Java heap, and generation pauses while the heap is over 80% full.
+Changing settings no longer reopens the world, and saved LODs are kept: only a change to the block list (mods added
+or removed) rebuilds them.
+
 ## LOD Quality (the master scale)
 
 One setting, **LOD Quality**, picks how much detail LODs get. Every step is strictly more detail (and cost):
@@ -103,7 +119,7 @@ changes it. Turn it off with **Zoom Detail Boost**.
 
 ## LOD quality
 
-Terrain you have not visited is generated from the world generator's height function; LOD Quality sets how closely it is sampled (see the table). Raising it rebuilds the generated LODs once. Terrain you have loaded in the real world is always exact.
+Terrain you have not visited is generated from the world generator's height function; LOD Quality sets how closely it is sampled (see the table). Saved LODs are kept when you raise it; new terrain uses the new setting. Terrain you have loaded in the real world is always exact.
 
 ## Looks
 
@@ -141,7 +157,7 @@ left and its control on the right (mouse wheel to scroll), and a description of 
 - **Quality:** LOD quality (Lowest / Low / Medium / High / 5090), LODs on/off, LOD render distance, drop-off distance, horizontal quality (drop-off speed), max
   horizontal resolution, vertical quality, zoom detail boost
 - **Look:** block textures, ambient occlusion, transparent water, water opacity, LOD shadows, fog, zoom detail
-- **Seed Generation:** LOD lighting, skip thin blocks, fetch server seed, world border limit, fake trees, cave culling
+- **Seed Generation:** LOD lighting, skip thin blocks, fetch server seed, world border limit, trees (grown with the game's own tree shapes), cave culling
 - **Performance:** worker threads, upload per frame, GPU memory cap, memory (RAM) limit, pause threshold,
   adaptive quality, target FPS, GPU multi-draw
 

@@ -71,6 +71,32 @@ public final class FarViewConfig {
 	public boolean limitToWorldBorder = true;
 	/** Pause background work while frame times are above this many ms (0 = never). */
 	public int throttleFrameMs = -1;
+	/** Device preset: AUTO (detect), POTATO, LOW, MID or HIGH. Sets threads, memory, upload, throttle and quality. */
+	public String devicePreset = "AUTO";
+
+	public enum Device {
+		AUTO("Auto"), POTATO("Potato"), LOW("Low-end"), MID("Mid-range"), HIGH("High-end");
+
+		public final String label;
+
+		Device(String label) { this.label = label; }
+
+		public static Device parse(String s) {
+			try { return valueOf(s); } catch (Exception e) { return AUTO; }
+		}
+	}
+
+	/** Pick a device preset: it replaces the quality and performance overrides with the preset's values. */
+	public void applyDevice(Device d) {
+		devicePreset = d.name();
+		applyQuality(GenDetail.LOWEST);
+		generationDetail = "";
+		workerThreads = -1;
+		uploadBudgetKb = -1;
+		maxGpuMemoryMb = -1;
+		maxRamMb = -1;
+		throttleFrameMs = -1;
+	}
 	/** Use GPU indirect multi-draw when the device supports it. */
 	public boolean allowIndirectDraw = true;
 	/** Procedural block texture strength in percent (0 = flat colours); -1 = from the preset. */
@@ -291,7 +317,7 @@ public final class FarViewConfig {
 			case SNAPDRAGON_8_ELITE -> {
 				// 2 prime Oryon cores + 6 performance cores. Keep the prime cores free for the render and
 				// server threads; 3 workers at low priority keeps sustained clocks without thermal throttling.
-				workers = 3; uploadKb = 2048; maxMb = 384; initMb = 128; throttle = 24;
+				workers = 3; uploadKb = 2048; maxMb = 384; initMb = 128; throttle = 18;
 				capChunks = 256; capDetail = 768; quadBase = 450_000L; def = GenDetail.MEDIUM;
 			}
 			case MOBILE_HIGH -> {
@@ -306,6 +332,25 @@ public final class FarViewConfig {
 				workers = Math.max(2, Math.min(8, dev.cpuCores / 2)); uploadKb = 8192; maxMb = 1536; initMb = 96; throttle = 0;
 				capChunks = 512; capDetail = 1536; quadBase = 2_500_000L; def = GenDetail.HIGH;
 			}
+		}
+		switch (Device.parse(devicePreset)) {
+			case POTATO -> {
+				workers = 1; uploadKb = 256; maxMb = 96; initMb = 16; throttle = 30;
+				capChunks = 64; capDetail = 128; quadBase = 120_000L; def = GenDetail.LOWEST;
+			}
+			case LOW -> {
+				workers = 2; uploadKb = 512; maxMb = 160; initMb = 16; throttle = 24;
+				capChunks = 128; capDetail = 256; quadBase = 220_000L; def = GenDetail.LOW;
+			}
+			case MID -> {
+				workers = 2; uploadKb = 1024; maxMb = 320; initMb = 64; throttle = 18;
+				capChunks = 256; capDetail = 512; quadBase = 450_000L; def = GenDetail.MEDIUM;
+			}
+			case HIGH -> {
+				workers = Math.max(3, Math.min(8, dev.cpuCores / 2)); uploadKb = 4096; maxMb = 1024; initMb = 96; throttle = 12;
+				capChunks = 512; capDetail = 1536; quadBase = 1_500_000L; def = GenDetail.HIGH;
+			}
+			default -> { }
 		}
 		GenDetail g = rGenDetail = GenDetail.parse(generationDetail, def);
 		// Memory scales with the reach of the chosen level (area grows with distance, but coarser levels keep the
@@ -334,6 +379,8 @@ public final class FarViewConfig {
 		rUploadBudget = (long) Math.max(64, uploadBudgetKb > 0 ? uploadBudgetKb : uploadKb) * 1024L;
 		rMaxGpuBytes = (long) Math.max(16, maxGpuMemoryMb > 0 ? maxGpuMemoryMb : maxMb) * 1024L * 1024L;
 		rMaxCpuBytes = maxRamMb > 0 ? (long) Math.max(32, maxRamMb) * 1024L * 1024L : rMaxGpuBytes;
+		// Never let LOD data take more than a quarter of the Java heap, whatever the setting says.
+		rMaxCpuBytes = Math.min(rMaxCpuBytes, Runtime.getRuntime().maxMemory() / 4);
 		rInitialGpuBytes = Math.min(rMaxGpuBytes, (long) initMb * 1024L * 1024L);
 		rThrottleMs = throttleFrameMs >= 0 ? throttleFrameMs : throttle;
 		rQuadBudget = (long) (quadBase * g.quadMul);

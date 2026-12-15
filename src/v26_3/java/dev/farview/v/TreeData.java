@@ -22,10 +22,9 @@ import net.minecraft.world.level.levelgen.placement.RarityFilter;
 public final class TreeData {
 	private TreeData() {}
 
-	public static final int BLOB = 0, CONE = 1, FLAT = 2;
 
 	/** One kind of tree in a biome. {@code perChunk} is the expected number of attempts per 16x16 chunk. */
-	public record Spec(double perChunk, BlockState leaves, BlockState log, int shape, int radius, ToIntFunction<RandomSource> height) {}
+	public record Spec(double perChunk, BlockState leaves, BlockState log, int radius, ToIntFunction<RandomSource> height, Object tree) {}
 
 	// Weak keys: biomes from a closed world (old registries) must not be kept alive.
 	private static final java.util.Map<Biome, List<Spec>> CACHE = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
@@ -62,13 +61,6 @@ public final class TreeData {
 		return m;
 	}
 
-	static int shapeOf(Object foliagePlacer) {
-		String n = foliagePlacer.getClass().getSimpleName();
-		if (n.contains("Spruce") || n.contains("Pine")) return CONE;
-		if (n.contains("Acacia") || n.contains("DarkOak") || n.contains("Cherry") || n.contains("Mangrove")) return FLAT;
-		return BLOB;
-	}
-
 	static BlockState state(java.util.function.Supplier<BlockState> s, BlockState fallback) {
 		try {
 			BlockState st = s.get();
@@ -94,7 +86,7 @@ public final class TreeData {
 			BlockState leaves = state(() -> t.foliageProvider().value().getState(null, RND, ORIGIN), net.minecraft.world.level.block.Blocks.OAK_LEAVES.defaultBlockState());
 			BlockState log = state(() -> t.trunkProvider().value().getState(null, RND, ORIGIN), net.minecraft.world.level.block.Blocks.OAK_LOG.defaultBlockState());
 			int r = Math.max(1, foliage.foliageRadius(RND, 5));
-			out.add(new Spec(w, leaves, log, shapeOf(foliage), r, trunk::getTreeHeight));
+			out.add(new Spec(w, leaves, log, r, trunk::getTreeHeight, t));
 		} else if (f instanceof net.minecraft.world.level.levelgen.feature.RandomSelectorFeature rs) {
 			double rest = 1;
 			for (var wp : rs.features()) {
@@ -106,6 +98,64 @@ public final class TreeData {
 			List<net.minecraft.world.level.levelgen.feature.Feature> subs = new ArrayList<>();
 			f.getSubFeatures().forEach(h -> subs.add(h.value()));
 			for (var s : subs) feature(s, w / subs.size(), out, depth + 1);
+		}
+	}
+
+	private static final BlockState AIR = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+
+	/**
+	 * A stand-in world for vanilla's tree placers: everything is air, so a tree grows exactly as the game would grow
+	 * it in open ground. Only the few read methods placers use answer; anything else returns a neutral default.
+	 */
+	private static final net.minecraft.world.level.WorldGenLevel FAKE = (net.minecraft.world.level.WorldGenLevel) java.lang.reflect.Proxy.newProxyInstance(
+		TreeData.class.getClassLoader(), new Class<?>[]{net.minecraft.world.level.WorldGenLevel.class}, (proxy, m, a) -> {
+			Class<?> rt = m.getReturnType();
+			switch (m.getName()) {
+				case "isStateAtPosition": return ((java.util.function.Predicate<BlockState>) a[1]).test(AIR);
+				case "isFluidAtPosition": return ((java.util.function.Predicate<net.minecraft.world.level.material.FluidState>) a[1])
+					.test(net.minecraft.world.level.material.Fluids.EMPTY.defaultFluidState());
+				case "getBlockState": return AIR;
+				case "getFluidState": return net.minecraft.world.level.material.Fluids.EMPTY.defaultFluidState();
+				case "getHeightmapPos": return a[1];
+				case "getMinY": return -4096;
+				case "getMaxY": return 4096;
+				case "getHeight": if (a == null || a.length == 0) return 8192; break;
+				case "hashCode": return System.identityHashCode(proxy);
+				case "equals": return proxy == a[0];
+				case "toString": return "VantageTreeLevel";
+				default: break;
+			}
+			if (rt == boolean.class) return false;
+			if (rt == int.class) return 0;
+			if (rt == long.class) return 0L;
+			if (rt == float.class) return 0f;
+			if (rt == double.class) return 0d;
+			if (rt == java.util.Optional.class) return java.util.Optional.empty();
+			return null;
+		});
+
+	/**
+	 * Grows one tree with the game's own trunk and foliage placers (what vanilla's TreeFeature runs), so its shape and
+	 * height are exactly vanilla's. Blocks below {@code base} (dirt under the trunk) are left out. A modded placer that
+	 * fails leaves the tree out instead of breaking generation.
+	 */
+	@SuppressWarnings("unchecked")
+	public static void grow(Spec sp, RandomSource r, BlockPos base, java.util.function.BiConsumer<BlockPos, BlockState> logs,
+							java.util.function.BiConsumer<BlockPos, BlockState> leaves) {
+		try {
+			var t = (net.minecraft.world.level.levelgen.feature.TreeFeature) sp.tree();
+			int h = t.trunkPlacer().getTreeHeight(r);
+			int fh = t.foliagePlacer().foliageHeight(r, h, t);
+			int fr = t.foliagePlacer().foliageRadius(r, h - fh);
+			java.util.HashSet<BlockPos> set = new java.util.HashSet<>();
+			var fs = new net.minecraft.world.level.levelgen.feature.foliageplacers.FoliagePlacer.FoliageSetter() {
+				@Override public void set(BlockPos p, BlockState s) { BlockPos q = p.immutable(); if (q.getY() >= base.getY() && set.add(q)) leaves.accept(q, s); }
+				@Override public boolean isSet(BlockPos p) { return set.contains(p); }
+			};
+			var atts = t.trunkPlacer().placeTrunk(FAKE, (p, s) -> { if (p.getY() >= base.getY()) logs.accept(p.immutable(), s); }, r, h, base, t);
+			for (var att : atts) t.foliagePlacer().createFoliage(FAKE, fs, r, t, h, att, fh, fr);
+		} catch (Throwable ignored) {
+			// Unknown or modded placer: no tree here rather than a broken node.
 		}
 	}
 }

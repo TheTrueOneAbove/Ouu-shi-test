@@ -22,10 +22,9 @@ import net.minecraft.world.level.levelgen.placement.RarityFilter;
 public final class TreeData {
 	private TreeData() {}
 
-	public static final int BLOB = 0, CONE = 1, FLAT = 2;
 
 	/** One kind of tree in a biome. {@code perChunk} is the expected number of attempts per 16x16 chunk. */
-	public record Spec(double perChunk, BlockState leaves, BlockState log, int shape, int radius, ToIntFunction<RandomSource> height) {}
+	public record Spec(double perChunk, BlockState leaves, BlockState log, int radius, ToIntFunction<RandomSource> height, Object tree) {}
 
 	private static final java.util.Map<Biome, List<Spec>> CACHE = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
 	private static final int VEGETAL_DECORATION = 9;
@@ -76,13 +75,6 @@ public final class TreeData {
 		return m;
 	}
 
-	static int shapeOf(Object foliagePlacer) {
-		String n = foliagePlacer.getClass().getSimpleName();
-		if (n.contains("Spruce") || n.contains("Pine")) return CONE;
-		if (n.contains("Acacia") || n.contains("DarkOak") || n.contains("Cherry") || n.contains("Mangrove")) return FLAT;
-		return BLOB;
-	}
-
 	static BlockState state(java.util.function.Supplier<BlockState> s, BlockState fallback) {
 		try {
 			BlockState st = s.get();
@@ -107,7 +99,7 @@ public final class TreeData {
 			BlockState leaves = state(() -> t.foliageProvider.getState(RND, ORIGIN), net.minecraft.world.level.block.Blocks.OAK_LEAVES.defaultBlockState());
 			BlockState log = state(() -> t.trunkProvider.getState(RND, ORIGIN), net.minecraft.world.level.block.Blocks.OAK_LOG.defaultBlockState());
 			int r = Math.max(1, t.foliagePlacer.foliageRadius(RND, 5));
-			out.add(new Spec(w, leaves, log, shapeOf(t.foliagePlacer), r, t.trunkPlacer::getTreeHeight));
+			out.add(new Spec(w, leaves, log, r, t.trunkPlacer::getTreeHeight, t));
 		} else if (cfg instanceof net.minecraft.world.level.levelgen.feature.configurations.RandomFeatureConfiguration rc) {
 			double rest = 1;
 			for (var wp : rc.features) {
@@ -119,6 +111,44 @@ public final class TreeData {
 			List<net.minecraft.world.level.levelgen.feature.ConfiguredFeature<?, ?>> subs = new ArrayList<>();
 			cf.getFeatures().forEach(subs::add);
 			for (var s : subs) configured(s, w / subs.size(), out, depth + 1);
+		}
+	}
+
+	private static final BlockState AIR = net.minecraft.world.level.block.Blocks.AIR.defaultBlockState();
+
+	/** A stand-in world for vanilla's tree placers: everything is air, so trees grow as in open ground. */
+	private static final net.minecraft.world.level.LevelSimulatedReader FAKE = new net.minecraft.world.level.LevelSimulatedReader() {
+		@Override public boolean isStateAtPosition(BlockPos p, java.util.function.Predicate<BlockState> f) { return f.test(AIR); }
+		@Override public boolean isFluidAtPosition(BlockPos p, java.util.function.Predicate<net.minecraft.world.level.material.FluidState> f) {
+			return f.test(net.minecraft.world.level.material.Fluids.EMPTY.defaultFluidState());
+		}
+		@Override public <T extends net.minecraft.world.level.block.entity.BlockEntity> java.util.Optional<T> getBlockEntity(BlockPos p,
+				net.minecraft.world.level.block.entity.BlockEntityType<T> type) { return java.util.Optional.empty(); }
+		@Override public BlockPos getHeightmapPos(net.minecraft.world.level.levelgen.Heightmap.Types type, BlockPos p) { return p; }
+	};
+
+	/**
+	 * Grows one tree with the game's own trunk and foliage placers (what vanilla's TreeFeature runs), so its shape and
+	 * height are exactly vanilla's. Blocks below {@code base} (dirt under the trunk) are left out. A modded placer that
+	 * fails leaves the tree out instead of breaking generation.
+	 */
+	@SuppressWarnings("unchecked")
+	public static void grow(Spec sp, RandomSource r, BlockPos base, java.util.function.BiConsumer<BlockPos, BlockState> logs,
+							java.util.function.BiConsumer<BlockPos, BlockState> leaves) {
+		try {
+			var t = (net.minecraft.world.level.levelgen.feature.configurations.TreeConfiguration) sp.tree();
+			int h = t.trunkPlacer.getTreeHeight(r);
+			int fh = t.foliagePlacer.foliageHeight(r, h, t);
+			int fr = t.foliagePlacer.foliageRadius(r, h - fh);
+			java.util.HashSet<BlockPos> set = new java.util.HashSet<>();
+			var fs = new net.minecraft.world.level.levelgen.feature.foliageplacers.FoliagePlacer.FoliageSetter() {
+				@Override public void set(BlockPos p, BlockState s) { BlockPos q = p.immutable(); if (q.getY() >= base.getY() && set.add(q)) leaves.accept(q, s); }
+				@Override public boolean isSet(BlockPos p) { return set.contains(p); }
+			};
+			var atts = t.trunkPlacer.placeTrunk(FAKE, (p, s) -> { if (p.getY() >= base.getY()) logs.accept(p.immutable(), s); }, r, h, base, t);
+			for (var att : atts) t.foliagePlacer.createFoliage(FAKE, fs, r, t, h, att, fh, fr);
+		} catch (Throwable ignored) {
+			// Unknown or modded placer: no tree here rather than a broken node.
 		}
 	}
 }

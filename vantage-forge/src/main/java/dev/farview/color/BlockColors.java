@@ -177,7 +177,8 @@ public final class BlockColors {
 
 	/** Changes whenever the block registry (and therefore appearance ids) changes. */
 	public static long paletteHash() {
-		long h = 1125899906842597L + (skipThin ? 7 : 0) + (glowEmitters ? 13 : 0);
+		// +20 is what the old hash added for the default toggles: keeps existing saved LODs valid.
+		long h = 1125899906842597L + 20;
 		for (Block b : net.minecraft.core.registries.BuiltInRegistries.BLOCK) {
 			h = h * 31 + net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(b).toString().hashCode();
 		}

@@ -65,6 +65,8 @@ public final class EmbeddiumPage {
 	private static OptionPage build() {
 		List<OptionGroup> groups = new ArrayList<>();
 		groups.add(group(
+			enumOpt("Device Preset", "Sets threads, memory, upload speed, FPS protection and quality for your device in one go. Potato: weakest phones. Low-end: older phones. Mid-range: most phones and laptops. High-end: gaming PCs. Auto picks one for your hardware.",
+				FarViewConfig.Device.class, () -> FarViewConfig.Device.parse(cfg().devicePreset), v -> cfg().applyDevice(v), v -> v.label, OptionImpact.HIGH),
 			enumOpt("LOD Quality", "Master detail scale. Lowest: minimal detail, best FPS. Low: better. Medium: balanced view and FPS. High: really good viewing. 5090: insane detail for very strong PCs. Changing a setting below afterwards overrides it.",
 				GenDetail.class, () -> cfg().rGenDetail, v -> cfg().applyQuality(v), v -> v.label, OptionImpact.HIGH),
 			intOpt("LOD Render Distance", "How far LOD terrain reaches, in chunks. Never past the world border when that limit is on.", 16, 1024, 16,
@@ -101,7 +103,7 @@ public final class EmbeddiumPage {
 			boolOpt("Fetch Server Seed", "On servers, asks the server for its seed with /seed (once) so LODs can generate far beyond what you have loaded.",
 				() -> cfg().autoSeed, v -> cfg().autoSeed = v),
 			boolOpt("Limit to World Border", "LODs never extend past the world border.", () -> cfg().limitToWorldBorder, v -> cfg().limitToWorldBorder = v),
-			boolOpt("Fake Trees", "Adds simplified tree canopies to generated forests.", () -> cfg().fakeTrees, v -> cfg().fakeTrees = v),
+			boolOpt("Fake Trees", "Grows trees in generated terrain with the game's own tree shapes.", () -> cfg().fakeTrees, v -> cfg().fakeTrees = v),
 			boolOpt("Cave Culling", "Fills underground air pockets so they cost no triangles.", () -> cfg().caveCulling, v -> cfg().caveCulling = v)));
 		groups.add(group(
 			intOpt("Worker Threads", "Background threads for generation and meshing.", 1, Math.max(2, Runtime.getRuntime().availableProcessors()), 1,
