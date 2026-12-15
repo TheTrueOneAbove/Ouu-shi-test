@@ -85,6 +85,7 @@ public final class LodWorld {
 	/** Make sure the node gets loaded/generated and meshed. Cheap when already in progress or done. */
 	public void request(LodNode n, double priority) {
 		n.lastTouched = System.currentTimeMillis();
+		if (n.state.get() == LodNode.NONE && System.currentTimeMillis() < genPausedUntil) return;
 		if (n.state.get() == LodNode.NONE && n.state.compareAndSet(LodNode.NONE, LodNode.LOADING)) {
 			workers.submit(priority, () -> load(n));
 		} else if (n.state.get() == LodNode.READY && n.data != null && n.pendingMesh == null
@@ -97,6 +98,15 @@ public final class LodWorld {
 		if (closed) return;
 		// The camera moved on and the node was evicted while queued: don't generate data nobody will see.
 		if (n.removed) return;
+		// Low on heap: hand the node back (the renderer asks again) and free memory first.
+		if (generator != null && FarView.config().generator && heapTight()) {
+			n.state.set(LodNode.NONE);
+			if (System.currentTimeMillis() >= genPausedUntil) {
+				genPausedUntil = System.currentTimeMillis() + 1500;
+				lastMaintenance = 0;
+			}
+			return;
+		}
 		try {
 			load0(n);
 		} catch (Throwable e) {
@@ -171,7 +181,8 @@ public final class LodWorld {
 	public void ingest(ChunkSnapshot snap) {
 		pendingIngest.incrementAndGet();
 		double dx = (snap.chunkX << 4) - camX, dz = (snap.chunkZ << 4) - camZ;
-		workers.submit(Math.sqrt(dx * dx + dz * dz) / 512.0, () -> {
+		// Ahead of generation: each queued snapshot holds a whole chunk in RAM.
+		workers.submit(-0.5 + Math.min(0.4, Math.sqrt(dx * dx + dz * dz) / 65536.0), () -> {
 			try {
 				doIngest(snap);
 			} finally {
@@ -344,6 +355,7 @@ public final class LodWorld {
 		long now = System.currentTimeMillis();
 		List<LodNode> drop = new ArrayList<>(), spare = new ArrayList<>();
 		long budget = FarView.config().rMaxCpuBytes, used = 0;
+		if (heapTight()) budget /= 2;
 		for (LodNode n : nodes.values()) {
 			if (n.dirty) {
 				n.dirty = false;
@@ -382,6 +394,25 @@ public final class LodWorld {
 		}
 		storage.flush();
 		if (!drop.isEmpty()) epoch.incrementAndGet();
+	}
+
+	private volatile long genPausedUntil;
+
+	/** True when over 80% of the Java heap was still live after the last garbage collection. */
+	static boolean heapTight() {
+		long max = Runtime.getRuntime().maxMemory();
+		try {
+			long live = 0;
+			for (var p : java.lang.management.ManagementFactory.getMemoryPoolMXBeans()) {
+				if (p.getType() != java.lang.management.MemoryType.HEAP) continue;
+				var u = p.getCollectionUsage();
+				if (u != null) live += u.getUsed();
+			}
+			return live > max * 0.8;
+		} catch (Throwable t) {
+			Runtime r = Runtime.getRuntime();
+			return r.totalMemory() - r.freeMemory() > max * 0.9;
+		}
 	}
 
 	private double camDist(LodNode n) {
