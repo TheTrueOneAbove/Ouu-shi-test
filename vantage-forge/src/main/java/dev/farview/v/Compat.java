@@ -29,4 +29,10 @@ public final class Compat {
 			net.minecraft.core.HolderGetter reg, long seed) {
 		return RandomState.create(settings, reg, seed);
 	}
+
+	/** Batched height sampling is 26.3 only: null makes the caller use per-column queries. */
+	public static int[] heights(net.minecraft.world.level.chunk.ChunkGenerator gen, RandomState rs,
+								net.minecraft.world.level.LevelHeightAccessor level, int minX, int minZ, int g, int step) {
+		return null;
+	}
 }

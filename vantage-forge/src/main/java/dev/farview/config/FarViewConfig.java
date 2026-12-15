@@ -40,6 +40,8 @@ public final class FarViewConfig {
 	public int uploadBudgetKb = -1;
 	/** GPU memory cap for LOD geometry in MiB; -1 = auto. */
 	public int maxGpuMemoryMb = -1;
+	/** RAM cap for LOD data in MiB; -1 = auto (same as the GPU cap). Farthest data is dropped past it (it stays on disk). */
+	public int maxRamMb = -1;
 	/**
 	 * Vertical quality (like Distant Horizons): HEIGHT_MAP, LOW, MEDIUM, HIGH, EXTREME or PIXEL_ART; empty =
 	 * from the preset. How many separate layers (overhangs, caves, floating islands) each column keeps.
@@ -88,6 +90,7 @@ public final class FarViewConfig {
 	public transient int rWorkers;
 	public transient long rUploadBudget;
 	public transient long rMaxGpuBytes;
+	public transient long rMaxCpuBytes;
 	public transient long rInitialGpuBytes;
 	public transient VerticalQuality rVertical;
 	public transient Dropoff rDropoff;
@@ -330,6 +333,7 @@ public final class FarViewConfig {
 		rWorkers = Math.max(1, workerThreads > 0 ? workerThreads : workers);
 		rUploadBudget = (long) Math.max(64, uploadBudgetKb > 0 ? uploadBudgetKb : uploadKb) * 1024L;
 		rMaxGpuBytes = (long) Math.max(16, maxGpuMemoryMb > 0 ? maxGpuMemoryMb : maxMb) * 1024L * 1024L;
+		rMaxCpuBytes = maxRamMb > 0 ? (long) Math.max(32, maxRamMb) * 1024L * 1024L : rMaxGpuBytes;
 		rInitialGpuBytes = Math.min(rMaxGpuBytes, (long) initMb * 1024L * 1024L);
 		rThrottleMs = throttleFrameMs >= 0 ? throttleFrameMs : throttle;
 		rQuadBudget = (long) (quadBase * g.quadMul);

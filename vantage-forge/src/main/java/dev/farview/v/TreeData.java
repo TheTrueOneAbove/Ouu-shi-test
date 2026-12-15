@@ -27,7 +27,7 @@ public final class TreeData {
 	/** One kind of tree in a biome. {@code perChunk} is the expected number of attempts per 16x16 chunk. */
 	public record Spec(double perChunk, BlockState leaves, BlockState log, int shape, int radius, ToIntFunction<RandomSource> height) {}
 
-	private static final ConcurrentHashMap<Biome, List<Spec>> CACHE = new ConcurrentHashMap<>();
+	private static final java.util.Map<Biome, List<Spec>> CACHE = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
 	private static final int VEGETAL_DECORATION = 9;
 
 	public static List<Spec> forBiome(Biome biome) {
