@@ -88,7 +88,7 @@ public final class SodiumConfig implements ConfigEntryPoint {
 				enumOpt("vertical", "Vertical Quality", "How many layers each column keeps (overhangs, caves, floating "
 					+ "islands).", VerticalQuality.class, VerticalQuality.MEDIUM, () -> cfg().rVertical,
 					v -> cfg().verticalQuality = v.name(), v -> v.label, OptionImpact.MEDIUM))));
-		m.addPage(page("Appearance",
+		m.addPage(page("Look",
 			group(
 				boolOpt("enabled", "LODs Enabled", "Master switch for all far terrain.", true, () -> cfg().enabled, v -> cfg().enabled = v),
 				boolOpt("water", "Transparent Water", "See the sea floor through LOD water.", true,
@@ -108,7 +108,7 @@ public final class SodiumConfig implements ConfigEntryPoint {
 					() -> cfg().extendFog, v -> cfg().extendFog = v),
 				boolOpt("zoom", "Zoom Detail", "More LOD detail while zoomed in (Zoomify, OptiFine zoom).", true,
 					() -> cfg().zoomDetail, v -> cfg().zoomDetail = v))));
-		m.addPage(page("Generation",
+		m.addPage(page("Seed Generation",
 			group(
 				boolOpt("lighting", "LOD Lighting", "LODs react to light: torches, lanterns, lava and glowstone glow in the "
 					+ "distance and the light they cast shows on far terrain (needs the chunk to have been loaded once). "
@@ -135,6 +135,10 @@ public final class SodiumConfig implements ConfigEntryPoint {
 				intOpt("gpumem", "GPU Memory Cap", "Most GPU memory LOD geometry may use.", 64, 4096, 64, 384,
 					() -> (int) (cfg().rMaxGpuBytes >> 20), v -> cfg().maxGpuMemoryMb = v,
 					v -> Component.literal(v + " MB"), null),
+				intOpt("ram", "Memory Limit", "Most RAM LOD data may keep. Far, off-screen LODs are freed first when it is "
+					+ "full. Auto matches the GPU Memory Cap.", 0, 4096, 64, 0,
+					() -> Math.max(0, cfg().maxRamMb), v -> cfg().maxRamMb = v == 0 ? -1 : v,
+					v -> v == 0 ? Component.literal("Auto") : Component.literal(v + " MB"), null),
 				intOpt("throttle", "Pause Work Above", "Background work pauses while frames take longer than this. 0 = never.",
 					0, 60, 1, 0, () -> cfg().rThrottleMs, v -> cfg().throttleFrameMs = v,
 					v -> v == 0 ? Component.literal("Never") : Component.literal(v + " ms"), null),

@@ -120,6 +120,8 @@ public final class FastGenerator {
 		}
 
 		TreeField tf = trees && s < 8 ? buildTrees(baseX, baseZ, span, biomes) : null;
+		// One batched noise evaluation for the whole grid; per-column vanilla queries are the fallback.
+		int[] fast = Compat.heights(generator, random, level, baseX + (s >> 1), baseZ + (s >> 1), g, k * s);
 		int[] h = new int[g * g];
 		@SuppressWarnings("unchecked")
 		Holder<Biome>[] bio = new Holder[g * g];
@@ -127,7 +129,7 @@ public final class FastGenerator {
 			for (int i = 0; i < g; i++) {
 				int wx = baseX + i * k * s + (s >> 1);
 				int wz = baseZ + j * k * s + (s >> 1);
-				int hh = generator.getBaseHeight(wx, wz, Heightmap.Types.OCEAN_FLOOR_WG, level, random);
+				int hh = fast != null ? fast[j * g + i] : generator.getBaseHeight(wx, wz, Heightmap.Types.OCEAN_FLOOR_WG, level, random);
 				if (hh <= minY) hh = scanHeight(wx, wz);
 				h[j * g + i] = hh;
 				bio[j * g + i] = biomes.get(wx >> 2, Math.max(hh, seaLevel) >> 2, wz >> 2);
@@ -410,6 +412,8 @@ public final class FastGenerator {
 							if (d > r) continue;
 							lo = 3;
 							hi = (int) Math.floor(height + 1 - d * (height - 2) / r);
+							// Spruce-like steps: every other layer pulls in at the edge.
+							if (s <= 1 && r - d < 1.2 && ((hi + (hash(wx, wz) & 1)) & 1) == 0) hi--;
 							if (hi < lo) continue;
 						}
 						case TreeData.FLAT -> {
@@ -422,7 +426,10 @@ public final class FastGenerator {
 							lo = Integer.MAX_VALUE;
 							hi = Integer.MIN_VALUE;
 							for (int k = 0; k < BLOB_R.length; k++) {
-								if (R + BLOB_R[k] >= d) {
+								// Ragged edges like vanilla (it drops random corner leaves): a quarter of the outermost ring
+								// of each layer is left out, so canopies read as leaves, not as smooth domes.
+								boolean edge = s <= 1 && R + BLOB_R[k] - d < 0.9 && (hash(wx * 31 + k, wz * 17 + t.x) & 3) == 0;
+								if (R + BLOB_R[k] >= d && !edge) {
 									lo = Math.min(lo, height - 2 + k);
 									hi = Math.max(hi, height - 2 + k);
 								}
@@ -430,7 +437,8 @@ public final class FastGenerator {
 							if (hi == Integer.MIN_VALUE) continue;
 						}
 					}
-					if (d <= 0.5) {
+					// Giant species (dark oak, jungle giants) stand on 2x2 trunks.
+					if (d <= (sp.radius() >= 4 ? 1.0 : 0.5)) {
 						trunkTree = t;
 						trunkLo = lo;
 					}

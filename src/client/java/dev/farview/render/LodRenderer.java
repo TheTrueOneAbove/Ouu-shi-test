@@ -529,6 +529,7 @@ public final class LodRenderer {
 		batchCount = 0;
 		// Frustum test once per node; 0 = culled, otherwise bits of visible face groups.
 		if (visMask.length < n) visMask = new int[Math.max(n, visMask.length * 2)];
+		long nowMs = System.currentTimeMillis();
 		for (int i = 0; i < n; i++) {
 			LodNode d = draw.get(i);
 			float minX = (float) (d.minBlockX() - camX), minZ = (float) (d.minBlockZ() - camZ);
@@ -540,6 +541,7 @@ public final class LodRenderer {
 				continue;
 			}
 			d.lastDrawnFrame = frame;
+			d.lastTouched = nowMs; // on screen: never evicted by the memory cap
 			statDrawn++;
 			statLevelNodes[d.level]++;
 			statLevelNear[d.level] = Math.min(statLevelNear[d.level], horizDist(d.level, d.x, d.z));
