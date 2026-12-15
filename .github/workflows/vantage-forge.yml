@@ -28,7 +28,8 @@ jobs:
         if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "vantage-${{ github.run_number }}" build/libs/*.jar --title "Vantage (Forge 1.20.1) ${{ github.run_number }}" --notes "Vantage for Forge 1.20.1 (Embeddium)"
+        # Fabric jars are built locally (Java 25) and committed to dist/; Forge is built here.
+        run: gh release create "vantage-${{ github.run_number }}" build/libs/*.jar ../dist/vantage-*+mc26.*.jar --title "Vantage ${{ github.run_number }} (Fabric 26.3, Fabric 26.2, Forge 1.20.1)" --notes-file ../.github/release-notes.md
       - name: Commit the built jar to dist/
         if: github.ref != 'refs/heads/main'
         run: |
