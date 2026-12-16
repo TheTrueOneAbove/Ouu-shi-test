@@ -15,8 +15,12 @@ public final class Mesh {
 	public final int originId;
 	public final int minY, maxY;
 
+	/** Native bytes held by all meshes not yet freed (built but not uploaded yet). */
+	public static final java.util.concurrent.atomic.AtomicLong LIVE_BYTES = new java.util.concurrent.atomic.AtomicLong();
+
 	public Mesh(ByteBuffer data, int[] faceCount, int quads, int dataVersion, int originId, int minY, int maxY) {
 		this.data = data;
+		if (data != null) LIVE_BYTES.addAndGet(data.capacity());
 		System.arraycopy(faceCount, 0, this.faceCount, 0, LodMesher.GROUPS);
 		this.quads = quads;
 		this.dataVersion = dataVersion;
@@ -27,6 +31,7 @@ public final class Mesh {
 
 	public synchronized void free() {
 		if (data != null) {
+			LIVE_BYTES.addAndGet(-data.capacity());
 			MemoryUtil.memFree(data);
 			data = null;
 		}
