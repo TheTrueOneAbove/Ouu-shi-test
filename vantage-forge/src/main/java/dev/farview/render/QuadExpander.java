@@ -102,6 +102,12 @@ public final class QuadExpander {
 					if (mat == 1) alpha = Math.round(net.minecraft.util.Mth.clamp(waterAlpha / (255f * Math.max(0.05f, waterTexAlpha)), 0f, 1f) * 255f);
 				}
 			}
+			if (waterEntity >= 0 && (a8 & 8) != 0) {
+				// Pack water (e.g. BSL) fogs only real terrain and shows LOD sea floors clear: tint them toward deep
+				// water by depth (sky light fades one level per block under water).
+				float f = 0.45f + 0.5f * (15 - sky) / 15f;
+				r = Math.round(r * (1 - f) + 18 * f); g = Math.round(g * (1 - f) + 48 * f); b = Math.round(b * (1 - f) + 92 * f);
+			}
 			byte[] n = NORMAL[face], t = TANGENT[face];
 			for (int c = 0; c < 4; c++) {
 				float cu = flip ? 1 - CU[c] : CU[c], cv = CV[c];
