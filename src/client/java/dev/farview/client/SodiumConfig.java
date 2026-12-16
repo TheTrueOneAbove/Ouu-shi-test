@@ -73,9 +73,10 @@ public final class SodiumConfig implements ConfigEntryPoint {
 					+ "those afterwards overrides it.", GenDetail.class, GenDetail.HIGH, () -> cfg().rGenDetail,
 					v -> cfg().applyQuality(v), v -> v.label, OptionImpact.HIGH),
 				intOpt("distance", "LOD Render Distance", "How far LOD terrain reaches, in chunks. It never goes past the "
-					+ "world border when that limit is on.", 16, 1024, 16, 128,
+					+ "world border when that limit is on. The top setting reaches the world border.", 16, FarViewConfig.MAX_LOD_CHUNKS, 16, 128,
 					() -> cfg().lodDistanceChunks > 0 ? cfg().lodDistanceChunks : cfg().rLodDistanceBlocks / 16,
-					v -> cfg().lodDistanceChunks = v, v -> Component.literal(v + " chunks"), OptionImpact.HIGH)),
+					v -> cfg().lodDistanceChunks = v,
+					v -> Component.literal(v >= FarViewConfig.MAX_LOD_CHUNKS ? "World Border" : v + " chunks"), OptionImpact.HIGH)),
 			group(
 				boolOpt("autogen", "Auto-Generate LODs", "On: unexplored terrain is generated as you move. Off: only saved LODs "
 					+ "and LODs from chunks you load are shown (best for performance).", true,
@@ -113,8 +114,10 @@ public final class SodiumConfig implements ConfigEntryPoint {
 			group(
 				boolOpt("shadows", "LOD Shadows", "Let LODs cast shadows in shader packs (needs Iris).", true,
 					() -> cfg().lodShadows, v -> cfg().lodShadows = v),
-				boolOpt("fog", "Extend Fog to LOD Edge", "Moves the distance fog out to the end of the LODs.", true,
-					() -> cfg().extendFog, v -> cfg().extendFog = v),
+				boolOpt("lodfog", "LOD Fog", "Distance fog over the far LODs, like Distant Horizons. Off: no distance fog. "
+					+ "Shader packs draw their own fog.", true, () -> cfg().lodFog, v -> cfg().lodFog = v),
+				intOpt("fogstart", "Fog Start", "Where LOD fog begins, in percent of the LOD distance.", 0, 95, 5, 80,
+					() -> cfg().fogStart, v -> cfg().fogStart = v, v -> Component.literal(v + "%"), null),
 				boolOpt("zoom", "Zoom Detail", "More LOD detail while zoomed in (Zoomify, OptiFine zoom).", true,
 					() -> cfg().zoomDetail, v -> cfg().zoomDetail = v))));
 		m.addPage(page("Seed Generation",

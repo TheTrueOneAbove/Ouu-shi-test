@@ -47,7 +47,7 @@ public final class FarViewClient implements ClientModInitializer {
 					FarView.reloadConfig();
 					return say(c, "LODs " + (cfg.enabled ? "enabled" : "disabled"));
 				}))
-				.then(literal("distance").then(argument("chunks", IntegerArgumentType.integer(16, 1024)).executes(c -> {
+				.then(literal("distance").then(argument("chunks", IntegerArgumentType.integer(16, FarViewConfig.MAX_LOD_CHUNKS)).executes(c -> {
 					FarViewConfig cfg = FarView.config();
 					cfg.lodDistanceChunks = IntegerArgumentType.getInteger(c, "chunks");
 					cfg.save();

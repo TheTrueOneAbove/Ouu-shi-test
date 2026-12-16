@@ -28,7 +28,7 @@ public final class FarViewConfig {
 	/** Leave fences, bamboo, panes, ladders and other thin blocks out of LODs. */
 	public boolean autoSeed = true;
 	public boolean skipThinBlocks = true;
-	/** Seeds for multiplayer servers (key = server address), set with /farview seed. Lets LODs generate without a server. */
+	/** Seeds for multiplayer servers (key = server address), set with /vantage seed. Lets LODs generate without a server. */
 	public java.util.Map<String, Long> serverSeeds = new java.util.HashMap<>();
 	/** Add simplified tree canopies to generated forests. */
 	public boolean fakeTrees = true;
@@ -65,8 +65,10 @@ public final class FarViewConfig {
 	public boolean lodShadows = true;
 	/** More LOD detail while zoomed in (Zoomify, OptiFine zoom, ...), like Distant Horizons. */
 	public boolean zoomDetail = true;
-	/** Extend fog to the LOD distance instead of the vanilla render distance. */
-	public boolean extendFog = true;
+	/** Distance fog over the far LODs (DH-style); off = no distance fog. The game's fog is always moved to the LOD edge. */
+	public boolean lodFog = true;
+	/** Where LOD fog starts, in percent of the LOD distance. */
+	public int fogStart = 80;
 	/** Never draw or generate LODs beyond the world border. */
 	public boolean limitToWorldBorder = true;
 	/** Pause background work while frame times are above this many ms (0 = never). */
@@ -111,6 +113,8 @@ public final class FarViewConfig {
 	public int waterOpacity = -1;
 
 	// Resolved values (not saved).
+	/** Top of the LOD distance setting, shown as "World Border": LODs then reach the border (they never pass it). */
+	public static final int MAX_LOD_CHUNKS = 4096;
 	public transient int rLodDistanceBlocks;
 	public transient int rDetailDistance;
 	public transient int rWorkers;
@@ -373,7 +377,7 @@ public final class FarViewConfig {
 		int res = horizontalResolution > 0 ? horizontalResolution : hres;
 		rMinLevel = net.minecraft.util.Mth.clamp(31 - Integer.numberOfLeadingZeros(Math.max(1, res)), 0, 4);
 		rLodDistanceBlocks = Math.max(32, lodDistanceChunks > 0 ? lodDistanceChunks : chunks) * 16;
-		rLodDistanceBlocks = Math.min(rLodDistanceBlocks, 16384);
+		rLodDistanceBlocks = Math.min(rLodDistanceBlocks, MAX_LOD_CHUNKS * 16);
 		rDetailDistance = Math.max(64, detailDistance > 0 ? detailDistance : detail);
 		rWorkers = Math.max(1, workerThreads > 0 ? workerThreads : workers);
 		rUploadBudget = (long) Math.max(64, uploadBudgetKb > 0 ? uploadBudgetKb : uploadKb) * 1024L;

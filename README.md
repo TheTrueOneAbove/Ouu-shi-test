@@ -1,7 +1,7 @@
 # Vantage
 
 A level-of-detail (LOD) terrain mod for **Minecraft 26.2 and 26.3** (Fabric, client side). It draws
-simplified terrain far past the vanilla render distance (up to 1024 chunks), on PC and on Android
+simplified terrain far past the vanilla render distance (up to 4096 chunks, or the world border), on PC and on Android
 launchers such as DroidBridge. It is tuned for the **Snapdragon 8 Elite (Galaxy S25)**.
 
 It works with both the **OpenGL and Vulkan** backends. Vantage only uses Minecraft's own GPU API, so
@@ -11,8 +11,8 @@ whichever backend you pick in the video settings, the mod's LODs use it too.
 
 1. Install Fabric Loader (0.19.5 or newer) and Fabric API for your game version.
 2. Drop the matching jar into `mods/`:
-   - `farview-<version>+mc26.3.jar` for 26.3
-   - `farview-<version>+mc26.2.jar` for 26.2
+   - `vantage-<version>+mc26.3.jar` for 26.3
+   - `vantage-<version>+mc26.2.jar` for 26.2
 3. Java 25 is required (the same as the game itself).
 
 Do not run Vantage alongside Distant Horizons or Voxy; they draw the same thing. For shader packs, add
@@ -149,7 +149,6 @@ Open it any of these ways:
 
 - **Mod Menu** → Vantage → Config button
 - The **"Vantage..." button** in the top-left corner of the Options screen (handy on phones)
-- `/vantage config`
 
 The menu is laid out like Distant Horizons': tabs on top, a scrolling list with each option's name on the
 left and its control on the right (mouse wheel to scroll), and a description of the hovered option at the bottom.
@@ -176,7 +175,7 @@ applies the changes immediately, and **Cancel** throws them away.
   (Singleplayer only; on servers, LODs build from the chunks you receive.)
 - **Real terrain:** every chunk the client loads, or unloads after you edit it, is turned into columns.
   Those columns replace generated data, and changes propagate up to all coarser levels.
-- **Storage:** compressed region files under `.minecraft/vantage/<world>/<dimension>/`, so revisiting a
+- **Storage:** compressed region files under `.minecraft/farview/<world>/<dimension>/`, so revisiting a
   world is instant. LODs saved by older Vantage builds are rebuilt once (the format changed). Stored LODs
   refer to blocks by registry id for their textures; if your block list changes (mods added or removed),
   that dimension's LODs are rebuilt automatically.
@@ -197,15 +196,16 @@ applies the changes immediately, and **Cancel** throws them away.
 
 | Command | What it does |
 | --- | --- |
-| `/vantage config` | Open the settings menu |
 | `/vantage` or `/vantage stats` | Device profile, GPU memory, nodes drawn, draw calls, generator speed |
-| `/vantage distance <chunks>` | Set the LOD distance (16–1024) |
+| `/vantage distance <chunks>` | Set the LOD distance (16–4096; 4096 = up to the world border) |
+| `/vantage autogen` | Turn auto-generation on or off |
+| `/vantage seed <seed>` / `/vantage seed clear` | Set or forget the seed for this server |
 | `/vantage quality <level>` | Pick LOD Quality: lowest, low, medium, high, rtx_5090 |
 | `/vantage toggle` | Turn LODs on or off |
-| `/vantage reload` | Reload `config/vantage.json` |
+| `/vantage reload` | Reload `config/farview.json` |
 | `/vantage purge` | Delete stored LODs for the current dimension and rebuild them |
 
-## Config (`config/vantage.json`)
+## Config (`config/farview.json`)
 
 `-1` means "pick automatically for this device".
 
@@ -231,7 +231,8 @@ applies the changes immediately, and **Cancel** throws them away.
 | `verticalQuality` | LOD Quality | `HEIGHT_MAP`, `LOW`, `MEDIUM`, `HIGH`, `EXTREME`, `PIXEL_ART` |
 | `dropoff` | LOD Quality | `LOWEST`, `LOW`, `MEDIUM`, `HIGH`, `EXTREME` |
 | `horizontalResolution` | LOD Quality | Finest detail in blocks: 1, 2, 4, 8 or 16 |
-| `extendFog` | `true` | Move fog out to the LOD edge |
+| `lodFog` | `true` | Distance fog over the far LODs (fog is always moved to the LOD edge) |
+| `fogStart` | `80` | Where LOD fog starts, % of LOD distance |
 | `throttleFrameMs` | auto | Pause background work while frames are slower than this |
 | `allowIndirectDraw` | `true` | Use GPU multi-draw-indirect when supported |
 

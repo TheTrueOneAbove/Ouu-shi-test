@@ -109,6 +109,9 @@ public final class LodRenderer {
 			if (wb.getSize() < 5.0E7) {
 				borderOn = true;
 				bMinX = wb.getMinX(); bMaxX = wb.getMaxX(); bMinZ = wb.getMinZ(); bMaxZ = wb.getMaxZ();
+				// Nothing past the border is drawn: its farthest corner bounds the radius (the "World Border" distance).
+				double fx = Math.max(Math.abs(camX - bMinX), Math.abs(camX - bMaxX)), fz = Math.max(Math.abs(camZ - bMinZ), Math.abs(camZ - bMaxZ));
+				lodRadius = (int) Math.min(lodRadius, Math.ceil(Math.hypot(fx, fz)));
 			}
 		}
 		// Zooming in (Zoomify, OptiFine zoom, ...) narrows the FOV: terrain gets that much bigger on screen, so

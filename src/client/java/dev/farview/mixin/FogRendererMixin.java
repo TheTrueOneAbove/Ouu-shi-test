@@ -24,9 +24,8 @@ public abstract class FogRendererMixin {
 		FogData fog = cir.getReturnValue();
 		float vanillaEnd = fog.renderDistanceEnd;
 		if (end > vanillaEnd) {
-			float span = Math.max(64.0F, end * 0.18F);
-			fog.renderDistanceStart = end - span;
-			fog.renderDistanceEnd = end;
+			fog.renderDistanceStart = FarView.fogStartBlocks();
+			fog.renderDistanceEnd = FarView.fogFarBlocks();
 			// Atmospheric sky fog is clamped to the vanilla render distance; let it reach the LOD horizon.
 			if (fog.skyEnd >= vanillaEnd - 0.5F) fog.skyEnd = end;
 			// Open-air haze ends at ~1024 blocks by default, which would hide distant LODs entirely. Stretch it

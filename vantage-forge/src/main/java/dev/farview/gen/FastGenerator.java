@@ -82,7 +82,7 @@ public final class FastGenerator {
 
 	/**
 	 * A generator that works from the world seed alone, with the built-in vanilla world generation: no server
-	 * needed, so it also works on multiplayer servers whose seed you know (/farview seed). Overworld and Nether only,
+	 * needed, so it also works on multiplayer servers whose seed you know (/vantage seed). Overworld and Nether only,
 	 * and only for servers without custom world generation.
 	 */
 	public static FastGenerator fromSeed(long seed, ResourceKey<Level> dim, int minY, int height) {
