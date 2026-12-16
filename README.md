@@ -312,4 +312,6 @@ On a multiplayer server Vantage asks for the world seed once with `/seed` (toggl
 
 
 ## Forge 1.20.1
+Versions: bump `mod_version` in `gradle.properties` and `version` in `vantage-forge/build.gradle` together on every release (minor for features, patch for fixes), and update `.github/release-notes.md`; the release is tagged `v<version>`.
+
 `vantage-forge/` is the Forge 1.20.1 port (Embeddium settings page, Oculus-aware). It needs ForgeGradle, so it builds in GitHub Actions (`.github/workflows/vantage-forge.yml`); the latest build is in `dist/`. Untested in-game.

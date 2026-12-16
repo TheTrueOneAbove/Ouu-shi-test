@@ -58,7 +58,8 @@ public final class SodiumConfig implements ConfigEntryPoint {
 		this.b = builder;
 		ModOptionsBuilder m = builder.registerOwnModOptions().setName("Vantage")
 			.setColorTheme(builder.createColorTheme().setBaseThemeRGB(0x4FA3E0))
-			.setVersion("1.0");
+			.setVersion(net.fabricmc.loader.api.FabricLoader.getInstance().getModContainer("farview")
+				.map(c -> c.getMetadata().getVersion().getFriendlyString()).orElse("?"));
 		m.addPage(page("Quality",
 			group(
 				enumOpt("device", "Device Preset", "Sets threads, memory, upload speed, FPS protection and quality for your "

@@ -29,7 +29,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         # Fabric jars are built locally (Java 25) and committed to dist/; Forge is built here.
-        run: gh release create "vantage-${{ github.run_number }}" build/libs/*.jar ../dist/vantage-*+mc26.*.jar --title "Vantage ${{ github.run_number }} (Fabric 26.3, Fabric 26.2, Forge 1.20.1)" --notes-file ../.github/release-notes.md
+        # Named by mod_version: a version that was not bumped fails here instead of shipping twice.
+        run: |
+          V=$(grep '^mod_version=' ../gradle.properties | cut -d= -f2)
+          gh release create "v$V" build/libs/*.jar ../dist/vantage-*+mc26.*.jar --title "Vantage $V (Fabric 26.3, Fabric 26.2, Forge 1.20.1)" --notes-file ../.github/release-notes.md
       - name: Commit the built jar to dist/
         if: github.ref != 'refs/heads/main'
         run: |
