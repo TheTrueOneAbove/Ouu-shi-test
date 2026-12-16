@@ -169,9 +169,9 @@ public final class GpuBackend implements RenderBackend {
 		}
 		boolean idChanged = false;
 		if (want) {
-			// Pack water shaders (e.g. BSL) get their depth fog from real terrain only and draw LOD water clear;
-			// by default LOD water is plain translucent geometry so Water Opacity applies.
-			int water = FarView.config().shaderPackWater ? IrisCompat.blockId(net.minecraft.world.level.block.Blocks.WATER.defaultBlockState()) : -1;
+			// Pack water shaders (e.g. BSL) get their depth fog from real terrain only and draw LOD water clear, so the
+			// expander tints LOD sea floors by depth instead; off, LOD water is plain translucent geometry (Water Opacity).
+			int water = FarView.config().packWater ? IrisCompat.blockId(net.minecraft.world.level.block.Blocks.WATER.defaultBlockState()) : -1;
 			idChanged = water != expander.waterEntity;
 			expander.waterEntity = water;
 		}

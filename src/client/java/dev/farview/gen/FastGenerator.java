@@ -196,7 +196,7 @@ public final class FastGenerator {
 			int water = color(defaultFluid, table, biome, wx, wz);
 			out[n++] = Seg.make(seaLevel - 1, top + 1, water, 15, fluidLight(), matOf(defaultFluid, table), false, fluidTex(table));
 		} else if (vox != null) {
-			n = trees(out, n, biome, top, wx, wz, table, vox);
+			n = trees(out, n, biome, top, wx, wz, table, vox, s);
 		} else if (trees && s >= 8 && slope <= 1.5f) {
 			n = canopySlab(out, n, biome, top, wx, wz, table);
 		}
@@ -288,8 +288,12 @@ public final class FastGenerator {
 
 	private record Tree(int x, int z, float tint, TreeData.Spec spec) {}
 
-	/** One block of a grown tree in a node column. */
-	private record Vox(BlockState state, boolean log, float tint) {}
+	/** The tree blocks at one height of a node column: how many cells of the column's area are logs and leaves. */
+	static final class Vox {
+		BlockState logState, leafState;
+		int logs, leaves;
+		float tint;
+	}
 
 	/** Trees of the chunks around one node, bucketed by chunk for quick lookup. */
 	private static final class TreeField {
@@ -393,21 +397,35 @@ public final class FastGenerator {
 				if (ground < seaLevel) continue; // under water: no tree
 				net.minecraft.util.RandomSource r = net.minecraft.util.RandomSource.create(mix(seed ^ 0x5DEECE66DL, t.x, t.z));
 				TreeData.grow(t.spec, r, new BlockPos(t.x, ground, t.z),
-					(p, st) -> putVox(cols, baseX, baseZ, s, p, new Vox(st, true, t.tint)),
-					(p, st) -> putVox(cols, baseX, baseZ, s, p, new Vox(st, false, t.tint)));
+					(p, st) -> putVox(cols, baseX, baseZ, s, p, st, true, t.tint),
+					(p, st) -> putVox(cols, baseX, baseZ, s, p, st, false, t.tint));
 			}
 		}
 		return cols;
 	}
 
-	private static void putVox(java.util.TreeMap<Integer, Vox>[] cols, int baseX, int baseZ, int s, BlockPos p, Vox v) {
+	private static void putVox(java.util.TreeMap<Integer, Vox>[] cols, int baseX, int baseZ, int s, BlockPos p, BlockState st, boolean log, float tint) {
 		int cx = Math.floorDiv(p.getX() - baseX, s), cz = Math.floorDiv(p.getZ() - baseZ, s);
 		if (cx < 0 || cx > 31 || cz < 0 || cz > 31) return;
 		int c = (cz << 5) | cx;
 		if (cols[c] == null) cols[c] = new java.util.TreeMap<>();
-		Vox prev = cols[c].get(p.getY());
-		// Logs win over leaves where trees overlap, as the trunk is placed through foliage in vanilla.
-		if (prev == null || (v.log && !prev.log)) cols[c].put(p.getY(), v);
+		Vox v = cols[c].computeIfAbsent(p.getY(), y -> new Vox());
+		if (log) { if (v.logs++ == 0) { v.logState = st; v.tint = tint; } }
+		else if (v.leaves++ == 0) { v.leafState = st; if (v.logs == 0) v.tint = tint; }
+	}
+
+	/**
+	 * What a column shows at one height. Full-detail columns show every block; a wider column only shows a block that
+	 * fills enough of its area, so a 1-block trunk or a spruce tip does not become a 2 or 4 block wide pillar.
+	 * Logs win over leaves, as the trunk is placed through foliage in vanilla.
+	 * @return whether it is a log, leaves, or nothing (null)
+	 */
+	static Boolean pick(Vox v, int s) {
+		int area = s * s;
+		int logMin = s <= 2 ? 1 : area / 4, leafMin = s == 1 ? 1 : Math.max(2, area / 8);
+		if (v.logs >= logMin) return Boolean.TRUE;
+		if (v.leafState != null && v.leaves + v.logs >= leafMin) return Boolean.FALSE;
+		return null;
 	}
 
 	/**
@@ -416,35 +434,43 @@ public final class FastGenerator {
 	 * @return the new segment count
 	 */
 	private int trees(long[] out, int n, Holder<Biome> biome, int top, int wx, int wz, BlockColors.Table table,
-					  java.util.TreeMap<Integer, Vox> vox) {
+		java.util.TreeMap<Integer, Vox> vox, int s) {
 		int hi = Integer.MIN_VALUE, lo = 0;
-		Vox run = null;
+		BlockState run = null;
+		boolean runLog = false;
+		float tint = 1;
 		boolean first = true;
 		for (var e : vox.descendingMap().entrySet()) {
 			int y = e.getKey();
 			if (y <= top) break; // never inside the terrain
 			Vox v = e.getValue();
-			if (run != null && y == lo - 1 && v.state == run.state) {
+			Boolean log = pick(v, s);
+			if (log == null) continue;
+			BlockState st = log ? v.logState : v.leafState;
+			if (run != null && y == lo - 1 && st == run) {
 				lo = y;
 				continue;
 			}
 			if (run != null) {
-				n = treeSeg(out, n, run, hi, lo, first, biome, wx, wz, table);
+				n = treeSeg(out, n, run, runLog, tint, hi, lo, first, biome, wx, wz, table);
 				first = false;
 			}
-			run = v;
+			run = st;
+			runLog = log;
+			tint = v.tint;
 			hi = lo = y;
 		}
-		if (run != null) n = treeSeg(out, n, run, hi, lo, first, biome, wx, wz, table);
+		if (run != null) n = treeSeg(out, n, run, runLog, tint, hi, lo, first, biome, wx, wz, table);
 		return n;
 	}
 
-	private int treeSeg(long[] out, int n, Vox v, int hi, int lo, boolean first, Holder<Biome> biome, int wx, int wz, BlockColors.Table table) {
+	private int treeSeg(long[] out, int n, BlockState state, boolean log, float tint, int hi, int lo, boolean first,
+						Holder<Biome> biome, int wx, int wz, BlockColors.Table table) {
 		// Every tree gets its own slightly different shade, so a forest reads as individual trees; leaves under other
 		// leaves get less sky light, like real canopy shade.
-		int rgb = shade(color(v.state, table, biome, wx, wz), v.log ? 0.92f + 0.16f * (v.tint - 0.86f) / 0.24f : v.tint);
-		int sky = first ? 15 : v.log ? 13 : 11;
-		out[n++] = Seg.make(hi, lo, rgb, sky, 0, v.log ? Seg.MAT_SOLID : Seg.MAT_LEAVES, false, table.tex(v.state));
+		int rgb = shade(color(state, table, biome, wx, wz), log ? 0.92f + 0.16f * (tint - 0.86f) / 0.24f : tint);
+		int sky = first ? 15 : log ? 13 : 11;
+		out[n++] = Seg.make(hi, lo, rgb, sky, 0, log ? Seg.MAT_SOLID : Seg.MAT_LEAVES, false, table.tex(state));
 		return n;
 	}
 

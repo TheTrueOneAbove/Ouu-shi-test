@@ -133,7 +133,7 @@ public final class LodRenderer {
 		for (int i = 0; i < growPow.length; i++) growPow[i] = Math.pow(growth, i);
 		// Adaptive quality protects FPS by pulling the coarser rings in, never the zone around you: the finest-detail
 		// radius shrinks by at most 15%, and every ring stays beyond the one before it.
-		double q = Math.max(quality, 0.25);
+		double q = Math.max(quality, 0.5);
 		splitD[0] = detail * (0.85 + 0.15 * quality);
 		for (int i = 1; i < splitD.length; i++) splitD[i] = Math.max(detail * growPow[i] * q, splitD[i - 1] * 1.2);
 
@@ -276,7 +276,7 @@ public final class LodRenderer {
 	private double bMinX, bMaxX, bMinZ, bMaxZ;
 
 	// ---- Adaptive quality ----
-	/** 0.3 .. 1.0: how much of the configured detail distance is used right now. */
+	/** 0.5 .. 1.0: how much of the configured detail distance is used right now. */
 	private double quality = 1.0;
 	private int govFrames;
 	public double quality() { return quality; }
@@ -294,9 +294,13 @@ public final class LodRenderer {
 		double ft = FarView.frameTimeMs();
 		double qr = (double) statQuads / Math.max(1, cfg.rQuadBudget);
 		double s = quality;
-		if (ft > target * 1.2 || qr > 1.15) s -= qr > 1.6 ? 0.2 : 0.1;
-		else if (ft < target * 1.05 && qr < 0.8) s += 0.05;
-		quality = net.minecraft.util.Mth.clamp(Math.round(s * 10) / 10.0, 0.1, 1.0);
+		// With a shader pack the pack sets the frame time, not the LODs: coarser LODs would only look worse, so
+		// only the LOD quad count counts there.
+		boolean pack = quadBytes != Mesh.QUAD_BYTES;
+		boolean slow = !pack && ft > target * 1.2, fast = pack || ft < target * 1.05;
+		if (slow || qr > 1.15) s -= qr > 1.6 ? 0.2 : 0.1;
+		else if (fast && qr < 0.8) s += 0.05;
+		quality = net.minecraft.util.Mth.clamp(Math.round(s * 10) / 10.0, 0.5, 1.0);
 	}
 
 	private long selEpoch = -1, renderEpoch;

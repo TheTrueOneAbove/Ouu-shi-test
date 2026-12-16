@@ -17,7 +17,7 @@ import org.lwjgl.system.MemoryUtil;
  *   ushort w, h     size: w along the face's horizontal axis (columns, low 6 bits; the high 10 bits hold
  *                   the low bits of the texture id), h along its second axis (columns for up/down faces,
  *                   blocks for side faces)
- *   rgba8 colour    flat colour; A = material (bits 0-1) | texture id bit 10 (bit 2)
+ *   rgba8 colour    flat colour; A = material (bits 0-1) | texture id bit 10 (bit 2) | under water (bit 3)
  * </pre>
  * Faces are grouped DOWN, UP, NORTH, SOUTH, WEST, EAST so the renderer can skip whole groups that face
  * away from the camera, followed by one group with every water face (drawn translucent, after the rest).
@@ -44,6 +44,8 @@ public final class LodMesher {
 		final long[][] a = new long[GROUPS][];
 		final long[][] b = new long[GROUPS][];
 		final int[] n = new int[GROUPS];
+		/** Faces being emitted are under water (marked so a shader pack's clear water can tint them by depth). */
+		boolean wet;
 
 		Lists() {
 			for (int i = 0; i < GROUPS; i++) {
@@ -84,8 +86,11 @@ public final class LodMesher {
 
 		// ---- Up faces of each column's topmost segment, and of the sea floor right under surface water:
 		// greedy rectangles ----
+		L.wet = false;
 		greedyUp(L, d, false, unitX, unitZ, lvlBits);
+		L.wet = true;
 		greedyUp(L, d, true, unitX, unitZ, lvlBits);
+		L.wet = false;
 
 		// ---- Everything else per column ----
 		for (int z = 0; z < 32; z++) {
@@ -96,6 +101,7 @@ public final class LodMesher {
 					long seg = d.seg(i);
 					int top = Seg.top(seg), bottom = Seg.bottom(seg);
 					boolean water = Seg.mat(seg) == Seg.MAT_WATER;
+					L.wet = i > s && Seg.mat(d.seg(s)) == Seg.MAT_WATER;
 					// Up face of lower segments (topmost handled by the greedy pass): where there is a gap above,
 					// or where water lies on top of something solid (the sea floor).
 					boolean underSurfaceWater = i == s + 1 && floorUnderWater(d, c);
@@ -117,6 +123,7 @@ public final class LodMesher {
 			}
 		}
 
+		L.wet = false;
 		if (!tiled) {
 			for (int f = NORTH; f <= EAST; f++) mergeRuns(L, f, f <= SOUTH, true);
 			// Flat faces the greedy pass did not cover (ground under tree canopies and overhangs, undersides of
@@ -306,7 +313,7 @@ public final class LodMesher {
 		int rgb = Seg.rgb(seg);
 		int tex = Seg.tex(seg);
 		// RGBA8 in memory order R, G, B, A (little-endian int: A<<24 | B<<16 | G<<8 | R).
-		int a = Seg.mat(seg) | ((tex >> 10) & 1) << 2;
+		int a = Seg.mat(seg) | ((tex >> 10) & 1) << 2 | (L.wet && Seg.mat(seg) != Seg.MAT_WATER ? 8 : 0);
 		int rgba = ((rgb >>> 16) & 0xFF) | (rgb & 0xFF00) | ((rgb & 0xFF) << 16) | (a << 24);
 		int wt = (w & 63) | (tex & 0x3FF) << 6;
 		long second = (wt & 0xFFFFL) | ((long) (h & 0xFFFF) << 16) | ((long) rgba << 32);
