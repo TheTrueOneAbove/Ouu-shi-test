@@ -85,7 +85,7 @@ public final class LodWorld {
 	/** Make sure the node gets loaded/generated and meshed. Cheap when already in progress or done. */
 	public void request(LodNode n, double priority) {
 		n.lastTouched = System.currentTimeMillis();
-		if (n.state.get() == LodNode.NONE && System.currentTimeMillis() < genPausedUntil) return;
+		if (n.state.get() == LodNode.NONE && System.currentTimeMillis() < n.retryAfter) return;
 		if (n.state.get() == LodNode.NONE && n.state.compareAndSet(LodNode.NONE, LodNode.LOADING)) {
 			workers.submit(priority, () -> load(n));
 		} else if (n.state.get() == LodNode.READY && n.data != null && n.pendingMesh == null
@@ -99,15 +99,6 @@ public final class LodWorld {
 		if (closed) return;
 		// The camera moved on and the node was evicted while queued: don't generate data nobody will see.
 		if (n.removed) return;
-		// Low on heap: hand the node back (the renderer asks again) and free memory first.
-		if (generator != null && FarView.config().generator && heapTight()) {
-			n.state.set(LodNode.NONE);
-			if (System.currentTimeMillis() >= genPausedUntil) {
-				genPausedUntil = System.currentTimeMillis() + 1500;
-				lastMaintenance = 0;
-			}
-			return;
-		}
 		try {
 			load0(n);
 		} catch (Throwable e) {
@@ -130,7 +121,10 @@ public final class LodWorld {
 		}
 		FarViewConfig cfg = FarView.config();
 		BlockColors.Table table = BlockColors.table();
-		if (generator != null && cfg.generator && table != null && !n.data.fullyKnown()) {
+		// Low on heap: show what is saved, but generate the rest later (the renderer asks again).
+		boolean tight = generator != null && cfg.generator && !n.data.fullyKnown() && heapTight();
+		if (tight) heapPauses.incrementAndGet();
+		if (generator != null && cfg.generator && table != null && !n.data.fullyKnown() && !tight) {
 			try {
 				NodeData before = n.data;
 				NodeData.Builder b = generator.generate(n.level, n.x, n.z, before, table, cfg.fakeTrees,
@@ -157,6 +151,10 @@ public final class LodWorld {
 		epoch.incrementAndGet();
 		queueMesh(n, 0);
 		remeshNeighbors(n);
+		if (tight) {
+			n.retryAfter = System.currentTimeMillis() + 1500;
+			n.state.set(LodNode.NONE);
+		}
 	}
 
 	private static NodeData mergeKeepReal(NodeData cur, NodeData disk) {
@@ -324,6 +322,11 @@ public final class LodWorld {
 			n.pendingMesh = m;
 		}
 		if (old != null) old.free();
+		if (closed) {
+			// Closed while we stored it: close() may already have swept this node.
+			freePending(n);
+			return;
+		}
 		meshedNodes.incrementAndGet();
 		meshReady.add(n);
 		epoch.incrementAndGet();
@@ -382,6 +385,7 @@ public final class LodWorld {
 			double keep = Math.min(lodRadius + 512.0, detailDistance * 2.0 * Math.pow(growth, n.level)) + n.span() * 2.0;
 			boolean idle = n.state.get() != LodNode.LOADING && !n.meshQueued.get();
 			if (dist > keep && now - n.lastTouched > 10_000 && idle) {
+				droppedFar.incrementAndGet();
 				drop.add(n);
 				continue;
 			}
@@ -396,6 +400,7 @@ public final class LodWorld {
 				if (used <= budget * 0.9) break;
 				NodeData d = n.data;
 				if (d != null) used -= d.bytes();
+				droppedCap.incrementAndGet();
 				drop.add(n);
 			}
 		}
@@ -410,14 +415,15 @@ public final class LodWorld {
 		if (!drop.isEmpty()) epoch.incrementAndGet();
 	}
 
-	private volatile long genPausedUntil;
+	/** Since the last memory report: generation skipped for low heap, nodes dropped by distance / by the RAM cap. */
+	public final AtomicInteger heapPauses = new AtomicInteger(), droppedFar = new AtomicInteger(), droppedCap = new AtomicInteger();
 	/** LOD data held in memory at the last maintenance pass. */
 	public volatile long dataBytes;
 
 	public int storagePending() { return storage.pendingCount(); }
 
 	/** True when over 80% of the Java heap was still live after the last garbage collection. */
-	static boolean heapTight() {
+	public static boolean heapTight() {
 		long max = Runtime.getRuntime().maxMemory();
 		try {
 			long live = 0;
@@ -445,14 +451,21 @@ public final class LodWorld {
 		for (LodNode n : nodes.values()) {
 			if (n.dirty && n.data != null) storage.write(n.key, n.data);
 			n.removed = true;
-			Mesh m;
-			synchronized (n) {
-				m = n.pendingMesh;
-				n.pendingMesh = null;
-			}
-			if (m != null) m.free();
+			freePending(n);
 		}
+		// Nodes already evicted from the map can still hold a mesh in these queues.
+		for (LodNode n; (n = meshReady.poll()) != null; ) freePending(n);
+		for (LodNode n; (n = evicted.poll()) != null; ) freePending(n);
 		storage.flush();
+	}
+
+	private static void freePending(LodNode n) {
+		Mesh m;
+		synchronized (n) {
+			m = n.pendingMesh;
+			n.pendingMesh = null;
+		}
+		if (m != null) m.free();
 	}
 
 	public void purge() {

@@ -95,15 +95,20 @@ public final class LodStorage {
 			Path file = regionFile(NodeKey.level(key), Math.floorDiv(NodeKey.x(key), REGION), Math.floorDiv(NodeKey.z(key), REGION));
 			byRegion.computeIfAbsent(file, f -> new HashMap<>()).put(entry(key), d);
 		}
+		java.util.Set<Path> failed = new java.util.HashSet<>();
 		for (Map.Entry<Path, Map<Integer, NodeData>> e : byRegion.entrySet()) {
 			try {
 				writeRegion(e.getKey(), e.getValue());
 			} catch (Exception ex) {
+				failed.add(e.getKey());
 				FarView.LOG.warn("Failed writing LOD region {}", e.getKey(), ex);
 			}
 		}
-		// Only drop entries that were not replaced by a newer write while we were flushing.
-		taken.forEach(pending::remove);
+		// Drop only entries that were written and not replaced by a newer write meanwhile; failed ones retry next flush.
+		taken.forEach((key, d) -> {
+			if (!failed.contains(regionFile(NodeKey.level(key), Math.floorDiv(NodeKey.x(key), REGION), Math.floorDiv(NodeKey.z(key), REGION))))
+				pending.remove(key, d);
+		});
 	}
 
 	private void writeRegion(Path file, Map<Integer, NodeData> updates) throws IOException {
@@ -142,7 +147,12 @@ public final class LodStorage {
 				}
 				for (byte[] b : blobs) if (b != null) out.write(b);
 			}
-			Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+			try {
+				Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+			} catch (java.nio.file.AtomicMoveNotSupportedException e) {
+				// Some phone storage can't rename atomically; a plain replace is still safe under the region lock.
+				Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+			}
 		}
 	}
 
