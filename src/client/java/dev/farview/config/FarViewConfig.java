@@ -74,6 +74,8 @@ public final class FarViewConfig {
 	public int throttleFrameMs = -1;
 	/** Device preset: AUTO (detect), POTATO, LOW, MID or HIGH. Sets threads, memory, upload, throttle and quality. */
 	public String devicePreset = "AUTO";
+	/** With a shader pack: draw LOD water with the pack's water shader (waves, may look clear) instead of plain see-through-proof water. */
+	public boolean shaderPackWater = false;
 
 	public enum Device {
 		AUTO("Auto"), POTATO("Potato"), LOW("Low-end"), MID("Mid-range"), HIGH("High-end");

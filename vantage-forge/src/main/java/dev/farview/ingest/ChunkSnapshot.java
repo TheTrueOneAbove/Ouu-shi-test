@@ -45,6 +45,15 @@ public final class ChunkSnapshot {
 		if (captureLight) {
 			try { lights = chunk.getLevel().getLightEngine().getLayerListener(LightLayer.BLOCK); } catch (Throwable ignored) {}
 		}
+		// Light engines (e.g. Scalable Lux) can hand back block light with no source at chunk load: only keep it
+		// next to a section that really holds a light source (light from a neighbouring chunk's torch is lost).
+		boolean[] emits = new boolean[sections.length];
+		if (lights != null) {
+			for (int i = 0; i < sections.length; i++) {
+				LevelChunkSection sec = sections[i];
+				emits[i] = sec != null && !sec.hasOnlyAir() && sec.getStates().maybeHas(st -> st.getLightEmission() > 0);
+			}
+		}
 		for (int i = 0; i < sections.length; i++) {
 			LevelChunkSection sec = sections[i];
 			if (sec == null) continue;
@@ -52,7 +61,8 @@ public final class ChunkSnapshot {
 			s.biomes[i] = bio instanceof PalettedContainer<Holder<Biome>> pc ? pc.copy() : bio;
 			if (sec.hasOnlyAir()) continue;
 			s.blocks[i] = sec.getStates().copy();
-			if (lights != null) {
+			boolean nearLight = emits[i] || (i > 0 && emits[i - 1]) || (i + 1 < emits.length && emits[i + 1]);
+			if (lights != null && nearLight) {
 				try {
 					DataLayer dl = lights.getDataLayerData(SectionPos.of(s.chunkX, s.minSectionY + i, s.chunkZ));
 					if (dl != null && !dl.isEmpty()) s.blockLight[i] = dl.copy();

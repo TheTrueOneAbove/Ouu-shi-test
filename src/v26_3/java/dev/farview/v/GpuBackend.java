@@ -169,7 +169,9 @@ public final class GpuBackend implements RenderBackend {
 		}
 		boolean idChanged = false;
 		if (want) {
-			int water = IrisCompat.blockId(net.minecraft.world.level.block.Blocks.WATER.defaultBlockState());
+			// Pack water shaders (e.g. BSL) get their depth fog from real terrain only and draw LOD water clear;
+			// by default LOD water is plain translucent geometry so Water Opacity applies.
+			int water = FarView.config().shaderPackWater ? IrisCompat.blockId(net.minecraft.world.level.block.Blocks.WATER.defaultBlockState()) : -1;
 			idChanged = water != expander.waterEntity;
 			expander.waterEntity = water;
 		}
