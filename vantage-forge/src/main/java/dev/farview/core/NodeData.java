@@ -17,6 +17,11 @@ public final class NodeData {
 	public static final byte KNOWN = 1;
 	/** Column data came from a real, loaded chunk (never overwritten by the generator). */
 	public static final byte REAL = 2;
+	/**
+	 * Column made by the current generator. Generated columns without it (older trees and lighting) are made again.
+	 * shortcut: one bit = one generator version, when the generator's output changes again, move to a new bit.
+	 */
+	public static final byte GEN = 4;
 
 	private static final long[] NO_SEGS = new long[0];
 	public static final NodeData EMPTY = new NodeData(new int[COLUMNS + 1], NO_SEGS, new byte[COLUMNS]);

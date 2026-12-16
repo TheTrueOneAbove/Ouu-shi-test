@@ -1,11 +1,19 @@
-Vantage 0.2.2. **Not yet tested in-game.**
+Vantage 0.2.3. **Not yet tested in-game.**
 
 **Jars**
-- `vantage-0.2.2+mc26.3.jar`: Fabric 26.3
-- `vantage-0.2.2+mc26.2.jar`: Fabric 26.2
-- `Vantage-forge-1.20.1-0.2.2.jar`: Forge 1.20.1 (Embeddium/Oculus aware)
+- `vantage-0.2.3+mc26.3.jar`: Fabric 26.3
+- `vantage-0.2.3+mc26.2.jar`: Fabric 26.2
+- `Vantage-forge-1.20.1-0.2.3.jar`: Forge 1.20.1 (Embeddium/Oculus aware)
 
-**Fixes since 0.2.1**
+**Fixes since 0.2.2**
+- **Jungles and forests at vanilla density.** Trees whose trunk would stand inside another tree's crown are skipped, as vanilla does. Jungle went from 49 trees with 17 giants per chunk to 10 trees with 3.4 giants.
+- **LOD trees no longer swamp-dark.** Tree sides were lit like deep shade; they now get near-full daylight.
+- **Old generated LODs are remade once** with the new trees. Real-chunk LODs are kept.
+- **Holes inside your render distance:** chunks the game never loaded are now filled with LODs instead of being left empty.
+- **Shader pack water:** the LOD sea floor reaches full deep blue about 6 blocks down, so it looks less see-through under BSL.
+- **Stutter diagnosis:** `/farview stats` and the log now show the worst LOD frame of the last minute and where its time went.
+
+**Fixes in 0.2.2**
 - **No more terrain from other worlds.** LODs were saved per world *name*, so every world called "New World" shared one LOD folder. Mountains from an old world showed up in a new one. LODs are now saved per name and seed. Old `farview/sp_<name>` folders are no longer used and can be deleted.
 
 **Fixes in 0.2.1**

@@ -111,10 +111,28 @@ public final class LodWorld {
 		}
 	}
 
+	/** Saved data; with a generator, minus the columns an older generator made, so they are made again (real chunks stay). */
+	private NodeData readDisk(long key) {
+		NodeData d = storage.read(key);
+		return d != null && generator != null && FarView.config().generator ? dropStale(d) : d;
+	}
+
+	/** Saved data without the columns an older generator made. */
+	static NodeData dropStale(NodeData d) {
+		boolean stale = false;
+		for (int c = 0; c < NodeData.COLUMNS && !stale; c++) stale = d.known(c) && !d.real(c) && (d.flags(c) & NodeData.GEN) == 0;
+		if (!stale) return d;
+		NodeData.Builder b = NodeData.EMPTY.edit();
+		for (int c = 0; c < NodeData.COLUMNS; c++) {
+			if (d.known(c) && (d.real(c) || (d.flags(c) & NodeData.GEN) != 0)) b.set(c, d.column(c), d.flags(c));
+		}
+		return b.build();
+	}
+
 	private void load0(LodNode n) {
 		long t0 = System.nanoTime();
 		NodeData disk = null;
-		if (n.data == null) disk = storage.read(n.key);
+		if (n.data == null) disk = readDisk(n.key);
 		synchronized (n) {
 			if (n.data == null) n.data = disk != null ? disk : NodeData.EMPTY;
 			else if (disk != null) n.data = mergeKeepReal(n.data, disk);
@@ -167,7 +185,7 @@ public final class LodWorld {
 
 	private void ensureLoaded(LodNode n) {
 		if (n.data != null) return;
-		NodeData disk = storage.read(n.key);
+		NodeData disk = readDisk(n.key);
 		synchronized (n) {
 			if (n.data == null) n.data = disk != null ? disk : NodeData.EMPTY;
 		}

@@ -131,6 +131,7 @@ public final class FarViewClient implements ClientModInitializer {
 		}
 		if (wk != null) say(c, "workers " + wk.threads() + ", busy " + wk.active() + ", queued " + wk.queued()
 			+ String.format(", frame %.1f ms", FarView.frameTimeMs()));
+		if (r != null) say(c, r.timing());
 		return 1;
 	}
 }

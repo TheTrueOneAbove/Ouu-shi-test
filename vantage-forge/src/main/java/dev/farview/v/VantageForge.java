@@ -212,6 +212,7 @@ public final class VantageForge {
 		}
 		if (wk != null) say("workers " + wk.threads() + ", busy " + wk.active() + ", queued " + wk.queued()
 			+ String.format(", frame %.1f ms", FarView.frameTimeMs()));
+		if (r != null) say(r.timing());
 		return 1;
 	}
 }
