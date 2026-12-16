@@ -89,7 +89,8 @@ public final class LodWorld {
 		if (n.state.get() == LodNode.NONE && n.state.compareAndSet(LodNode.NONE, LodNode.LOADING)) {
 			workers.submit(priority, () -> load(n));
 		} else if (n.state.get() == LodNode.READY && n.data != null && n.pendingMesh == null
-			&& n.gpuOriginStale(originId) && n.meshQueued.compareAndSet(false, true)) {
+			&& n.gpuOriginStale(originId) && System.currentTimeMillis() >= n.retryAfter
+			&& n.meshQueued.compareAndSet(false, true)) {
 			workers.submit(priority + 0.5, () -> mesh(n));
 		}
 	}
@@ -287,7 +288,14 @@ public final class LodWorld {
 		}
 	}
 
+	/** Most native memory unuploaded meshes may hold before meshing waits for the renderer to catch up. */
+	private static final long MESH_BACKLOG = 32L << 20;
+
 	private void mesh(LodNode n) {
+		// Back-pressure: wait (bounded) while the renderer has a large backlog of meshes to upload.
+		for (int i = 0; i < 200 && Mesh.LIVE_BYTES.get() > MESH_BACKLOG && !closed; i++) {
+			try { Thread.sleep(5); } catch (InterruptedException e) { Thread.currentThread().interrupt(); break; }
+		}
 		n.meshQueued.set(false);
 		if (closed || n.removed) return;
 		NodeData d = n.data;
@@ -305,6 +313,11 @@ public final class LodWorld {
 		}
 		int oid = originId;
 		Mesh m = LodMesher.build(d, nb, n.level, n.x, n.z, originX, originZ, worldMinY, version, oid);
+		if (closed) {
+			// The world closed while meshing: nobody will upload or free this.
+			m.free();
+			return;
+		}
 		Mesh old;
 		synchronized (n) {
 			old = n.pendingMesh;
@@ -386,6 +399,7 @@ public final class LodWorld {
 				drop.add(n);
 			}
 		}
+		dataBytes = used;
 		for (LodNode n : drop) {
 			if (n.dirty && n.data != null) storage.write(n.key, n.data);
 			nodes.remove(n.key);
@@ -397,6 +411,10 @@ public final class LodWorld {
 	}
 
 	private volatile long genPausedUntil;
+	/** LOD data held in memory at the last maintenance pass. */
+	public volatile long dataBytes;
+
+	public int storagePending() { return storage.pendingCount(); }
 
 	/** True when over 80% of the Java heap was still live after the last garbage collection. */
 	static boolean heapTight() {
@@ -427,7 +445,12 @@ public final class LodWorld {
 		for (LodNode n : nodes.values()) {
 			if (n.dirty && n.data != null) storage.write(n.key, n.data);
 			n.removed = true;
-			evicted.add(n);
+			Mesh m;
+			synchronized (n) {
+				m = n.pendingMesh;
+				n.pendingMesh = null;
+			}
+			if (m != null) m.free();
 		}
 		storage.flush();
 	}

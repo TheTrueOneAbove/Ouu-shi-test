@@ -21,6 +21,8 @@ public final class LodNode {
 	/** Mesh waiting to be uploaded by the render thread. */
 	public volatile Mesh pendingMesh;
 	public volatile long lastTouched;
+	/** Don't mesh again before this time (its last upload found the GPU budget full). */
+	public volatile long retryAfter;
 
 	// ---- Render-thread-only state ----
 	public long gpuOffset = -1;
@@ -35,6 +37,8 @@ public final class LodNode {
 	public long lastDrawnFrame;
 	/** Render thread: split into children last frame (for split/merge hysteresis). */
 	public boolean wasSplit;
+	/** Render thread: already in the renderer's upload queue. */
+	public boolean inUpload;
 
 	public LodNode(long key) {
 		this.key = key;
