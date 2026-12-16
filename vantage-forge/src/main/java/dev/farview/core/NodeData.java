@@ -21,7 +21,7 @@ public final class NodeData {
 	 * Column made by the current generator. Generated columns without it (older trees and lighting) are made again.
 	 * shortcut: one bit = one generator version, when the generator's output changes again, move to a new bit.
 	 */
-	public static final byte GEN = 4;
+	public static final byte GEN = 8; // 4 was 0.2.x (guessed trees)
 
 	private static final long[] NO_SEGS = new long[0];
 	public static final NodeData EMPTY = new NodeData(new int[COLUMNS + 1], NO_SEGS, new byte[COLUMNS]);

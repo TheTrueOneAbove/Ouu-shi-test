@@ -1,11 +1,17 @@
-Vantage 0.2.3. **Not yet tested in-game.**
+Vantage 0.3.0. **Not yet tested in-game.**
 
 **Jars**
-- `vantage-0.2.3+mc26.3.jar`: Fabric 26.3
-- `vantage-0.2.3+mc26.2.jar`: Fabric 26.2
-- `Vantage-forge-1.20.1-0.2.3.jar`: Forge 1.20.1 (Embeddium/Oculus aware)
+- `vantage-0.3.0+mc26.3.jar`: Fabric 26.3
+- `vantage-0.3.0+mc26.2.jar`: Fabric 26.2
+- `Vantage-forge-1.20.1-0.3.0.jar`: Forge 1.20.1 (Embeddium/Oculus aware)
 
-**Fixes since 0.2.2**
+**New in 0.3.0: real trees, DH-style**
+- **LOD trees now stand exactly where the real world has them.** Vantage runs the game's own tree step (vanilla's seeds, tree features, survival and biome checks) on its generated ground, like Distant Horizons does. Unlike DH, it skips the rest of chunk generation. No more guessed forests on plains or in places with no trees. Modded tree features work too; any that fail are skipped.
+- **Far LODs (beyond ~256 blocks) use 40-60% fewer quads.** They no longer draw guessed canopy blocks; their ground is tinted with the forest's leaf colour instead. You will see an edge where 3D trees stop. Near LODs have about the same quad count as 0.2.3.
+- Each chunk's trees are worked out once and reused by every LOD level.
+- **Old generated LODs are remade once.** Real-chunk LODs are kept.
+
+**Fixes in 0.2.3**
 - **Jungles and forests at vanilla density.** Trees whose trunk would stand inside another tree's crown are skipped, as vanilla does. Jungle went from 49 trees with 17 giants per chunk to 10 trees with 3.4 giants.
 - **LOD trees no longer swamp-dark.** Tree sides were lit like deep shade; they now get near-full daylight.
 - **Old generated LODs are remade once** with the new trees. Real-chunk LODs are kept.
