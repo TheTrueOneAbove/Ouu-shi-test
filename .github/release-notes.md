@@ -1,11 +1,14 @@
-Vantage 0.2.1. **Not yet tested in-game.**
+Vantage 0.2.2. **Not yet tested in-game.**
 
 **Jars**
-- `vantage-0.2.1+mc26.3.jar`: Fabric 26.3
-- `vantage-0.2.1+mc26.2.jar`: Fabric 26.2
-- `Vantage-forge-1.20.1-0.2.1.jar`: Forge 1.20.1 (Embeddium/Oculus aware)
+- `vantage-0.2.2+mc26.3.jar`: Fabric 26.3
+- `vantage-0.2.2+mc26.2.jar`: Fabric 26.2
+- `Vantage-forge-1.20.1-0.2.2.jar`: Forge 1.20.1 (Embeddium/Oculus aware)
 
-**Fixes since 0.2.0**
+**Fixes since 0.2.1**
+- **No more terrain from other worlds.** LODs were saved per world *name*, so every world called "New World" shared one LOD folder. Mountains from an old world showed up in a new one. LODs are now saved per name and seed. Old `farview/sp_<name>` folders are no longer used and can be deleted.
+
+**Fixes in 0.2.1**
 - **Adaptive Quality with shader packs.** It no longer chases a frame rate the shader pack sets. With a pack it only reacts to the LOD quad count. It never goes below half detail, so near LODs stay fine.
 - **Trees at a distance.** Wider LOD columns only show tree blocks that fill enough of the column. 1-block trunks and spruce tips no longer become 4-block-wide pillars, and stacked trees on slopes no longer merge into towers.
 - **Shader pack water is back** (Fabric 26.3, on by default). LOD water uses the pack's water shader again. The sea floor under it is tinted by depth, so it doesn't look see-through. Turn Shader Pack Water off for the plain LOD water.

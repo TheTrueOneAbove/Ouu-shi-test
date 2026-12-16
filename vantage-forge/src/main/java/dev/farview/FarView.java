@@ -255,7 +255,8 @@ public final class FarView {
 	private static String worldId(Minecraft mc) {
 		String id;
 		if (mc.getSingleplayerServer() != null) {
-			id = "sp_" + mc.getSingleplayerServer().getWorldData().getLevelName();
+			// Name and seed: worlds share default names ("New World"), and one world's LODs must never show in another.
+			id = "sp_" + mc.getSingleplayerServer().getWorldData().getLevelName() + "_" + Long.toHexString(mc.getSingleplayerServer().overworld().getSeed());
 		} else {
 			ServerData sd = mc.getCurrentServer();
 			id = "mp_" + (sd != null ? sd.ip : "unknown");
