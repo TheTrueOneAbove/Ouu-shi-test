@@ -155,7 +155,7 @@ public final class FastGenerator {
 				Holder<Biome> biome = bio[(fz < 0.5f ? j0 : j1) * g + (fx < 0.5f ? i0 : i1)];
 				int wx = baseX + cx * s + (s >> 1), wz = baseZ + cz * s + (s >> 1);
 				long[] segs = column(top, slope, biome, wx, wz, table, trees, s, vox == null ? null : vox[(cz << 5) | cx]);
-				b.set(col, Columns.limit(segs, maxSegs), NodeData.KNOWN);
+				b.set(col, Columns.limit(segs, maxSegs), (byte) (NodeData.KNOWN | NodeData.GEN));
 			}
 		}
 		return b;
@@ -355,12 +355,36 @@ public final class FastGenerator {
 					int z = cz * 16 + Math.min(15, (int) ((cell / g + 0.15f + 0.7f * r.nextFloat()) * cs));
 					// Every tree gets its own slightly different green, so a forest reads as individual trees.
 					float tint = 0.86f + 0.24f * r.nextFloat();
-					list.add(new Tree(x, z, tint, sp));
+					// Vanilla places trees on the heightmap, so an attempt inside an earlier tree's crown lands on its
+					// leaves and fails the sapling check: drop it, or jungles grow every one of their ~50 attempts.
+					boolean blocked = false;
+					for (Tree k : list) {
+						int rr = crown(k.spec), dx = x - k.x, dz = z - k.z;
+						if (dx * dx + dz * dz <= rr * rr) { blocked = true; break; }
+					}
+					if (!blocked) list.add(new Tree(x, z, tint, sp));
 				}
 				tf.buckets.put(bucket(cx, cz), list);
 			}
 		}
 		return tf;
+	}
+
+	// Weak: specs hold a world's registry objects and must not outlive it (like TreeData's own cache).
+	private static final java.util.Map<TreeData.Spec, Integer> CROWNS = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+
+	/** Typical crown radius of a species, measured once by growing a few samples (the placer's radius undercounts big trees). */
+	static int crown(TreeData.Spec sp) {
+		return CROWNS.computeIfAbsent(sp, k -> {
+			int sum = 0;
+			for (int i = 0; i < 8; i++) {
+				int[] max = {0};
+				TreeData.grow(k, net.minecraft.util.RandomSource.create(i), BlockPos.ZERO, (p, st) -> {},
+					(p, st) -> max[0] = Math.max(max[0], Math.max(Math.abs(p.getX()), Math.abs(p.getZ()))));
+				sum += max[0];
+			}
+			return Math.max(1, Math.round(sum / 8f));
+		});
 	}
 
 	/** Expected canopy coverage (0..1) of a biome, for coarse columns that cover many trees. */
@@ -469,7 +493,7 @@ public final class FastGenerator {
 		// Every tree gets its own slightly different shade, so a forest reads as individual trees; leaves under other
 		// leaves get less sky light, like real canopy shade.
 		int rgb = shade(color(state, table, biome, wx, wz), log ? 0.92f + 0.16f * (tint - 0.86f) / 0.24f : tint);
-		int sky = first ? 15 : log ? 13 : 11;
+		int sky = first ? 15 : 14; // outer tree faces see the sky; 11-13 made LOD trees swamp-dark
 		out[n++] = Seg.make(hi, lo, rgb, sky, 0, log ? Seg.MAT_SOLID : Seg.MAT_LEAVES, false, table.tex(state));
 		return n;
 	}
@@ -503,7 +527,7 @@ public final class FastGenerator {
 				int col = NodeData.idx(cx, cz);
 				if (existing.known(col)) continue;
 				int i = Math.min(g - 1, (cx + k / 2) / k), j = Math.min(g - 1, (cz + k / 2) / k);
-				b.set(col, Columns.limit(sample[j * g + i], maxSegs), NodeData.KNOWN);
+				b.set(col, Columns.limit(sample[j * g + i], maxSegs), (byte) (NodeData.KNOWN | NodeData.GEN));
 			}
 		}
 	}

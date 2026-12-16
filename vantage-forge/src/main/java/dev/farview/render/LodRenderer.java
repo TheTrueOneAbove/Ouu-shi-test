@@ -83,6 +83,7 @@ public final class LodRenderer {
 		if (formatChanged) rebuildGpu(world);
 		quadBytes = backend.quadBytes();
 		if (!cfg.enabled || world == null || level == null) return;
+		long t0 = System.nanoTime();
 		BlockColors.ensureBuilt();
 		int[] table = BlockColors.spriteTable;
 		if (table != null && spriteTableVersion != BlockColors.spriteTableVersion) {
@@ -144,10 +145,13 @@ public final class LodRenderer {
 		double mdx = camX - selX, mdy = camY - selY, mdz = camZ - selZ;
 		boolean reselect = epoch != selEpoch || mdx * mdx + mdy * mdy + mdz * mdz >= 16.0 || detail != selDetail || quality != selQuality
 			|| lodRadius != selRadius || clipRadius != selClip || zoom != selZoom || borderOn != selBorder
+			|| chunksChanged(level)
 			|| (zoom < 0.85 && Math.abs(fwdX - selFx) + Math.abs(fwdZ - selFz) > 0.12);
 		if (reselect) {
 			selEpoch = epoch; selX = camX; selY = camY; selZ = camZ; selDetail = detail; selQuality = quality; selRadius = lodRadius;
 			selClip = clipRadius; selZoom = zoom; selBorder = borderOn; selFx = fwdX; selFz = fwdZ;
+			selChunks = level.getChunkSource().getLoadedChunksCount();
+			scanLoaded(level);
 			draw.clear();
 			drawClip.clear();
 			int top = 0;
@@ -162,10 +166,30 @@ public final class LodRenderer {
 			}
 		}
 
+		long t1 = System.nanoTime();
 		uploadMeshes(world, cfg);
+		long t2 = System.nanoTime();
 		buildCommands(world, camera, level, lodRadius);
+		long t3 = System.nanoTime();
 		world.maintain(lodRadius, detail, growth);
 		active = batchCount > 0;
+		// Worst render-thread LOD frame and its parts, to find what stutters (shown in F3 info and the memory log).
+		double all = (System.nanoTime() - t0) / 1e6;
+		if (all > worstMs) {
+			worstMs = all;
+			worstSel = (t1 - t0) / 1e6;
+			worstUp = (t2 - t1) / 1e6;
+			worstCmd = (t3 - t2) / 1e6;
+		}
+		if (all > 8) slowFrames++;
+	}
+
+	public double worstMs, worstSel, worstUp, worstCmd;
+	public int slowFrames;
+
+	public String timing() {
+		return String.format("worst LOD frame %.1f ms (select %.1f, upload %.1f, commands %.1f), %d frames over 8 ms",
+			worstMs, worstSel, worstUp, worstCmd, slowFrames);
 	}
 
 	/**
@@ -267,7 +291,47 @@ public final class LodRenderer {
 		if (horizDist(level, x, z) > lodRadius) return true;
 		// Vanilla only draws what is within its (spherical) render distance. High above the ground the terrain below
 		// is out of that range, so only skip areas when the camera is low enough for vanilla to be drawing them.
-		return clipRadius > 0 && camY < 64 + clipRadius * 0.5 && farthestCorner(level, x, z) < clipRadius;
+		return clipRadius > 0 && camY < 64 + clipRadius * 0.5 && farthestCorner(level, x, z) < clipRadius && !missingChunk(level, x, z);
+	}
+
+	// Which chunks inside the vanilla render distance the client has: only those are drawn by vanilla. Chunks it never
+	// got (server view distance lower than yours, or stuck) would otherwise be a permanent hole: LODs fill them instead.
+	private boolean[] loaded = new boolean[0];
+	private long nextChunkCheck;
+
+	/** Loaded chunks changed (checked at most twice a second: chunks stream in every frame while moving). */
+	private boolean chunksChanged(ClientLevel lvl) {
+		long now = System.currentTimeMillis();
+		if (now < nextChunkCheck) return false;
+		nextChunkCheck = now + 500;
+		return lvl.getChunkSource().getLoadedChunksCount() != selChunks;
+	}
+	private int loadedX0, loadedZ0, loadedN, selChunks = -1;
+
+	private void scanLoaded(ClientLevel lvl) {
+		int r = clipRadius / 16 + 1;
+		loadedN = 2 * r + 1;
+		loadedX0 = (int) Math.floor(camX / 16) - r;
+		loadedZ0 = (int) Math.floor(camZ / 16) - r;
+		if (loaded.length < loadedN * loadedN) loaded = new boolean[loadedN * loadedN];
+		for (int j = 0; j < loadedN; j++)
+			for (int i = 0; i < loadedN; i++) loaded[j * loadedN + i] = lvl.getChunkSource().hasChunk(loadedX0 + i, loadedZ0 + j);
+	}
+
+	/** True if a chunk of this node inside the vanilla render distance is not loaded on the client. */
+	private boolean missingChunk(int level, int x, int z) {
+		int span = NodeKey.span(level);
+		long minX = (long) x * span, minZ = (long) z * span;
+		int c0x = (int) Math.max(loadedX0, Math.floorDiv(minX, 16)), c1x = (int) Math.min(loadedX0 + loadedN - 1, Math.floorDiv(minX + span - 1, 16));
+		int c0z = (int) Math.max(loadedZ0, Math.floorDiv(minZ, 16)), c1z = (int) Math.min(loadedZ0 + loadedN - 1, Math.floorDiv(minZ + span - 1, 16));
+		double r2 = (double) clipRadius * clipRadius;
+		for (int cz = c0z; cz <= c1z; cz++) {
+			for (int cx = c0x; cx <= c1x; cx++) {
+				double dx = cx * 16 + 8 - camX, dz = cz * 16 + 8 - camZ;
+				if (dx * dx + dz * dz < r2 && !loaded[(cz - loadedZ0) * loadedN + (cx - loadedX0)]) return true;
+			}
+		}
+		return false;
 	}
 
 	private int[] order = new int[1024];
@@ -364,7 +428,7 @@ public final class LodRenderer {
 		world.request(n, prio);
 		if (drawable(n) && !n.meshEmpty) {
 			draw.add(n);
-			drawClip.add(clipRadius > 0 && hd < clipRadius);
+			drawClip.add(clipRadius > 0 && hd < clipRadius && !missingChunk(level, x, z));
 		}
 	}
 
@@ -783,8 +847,11 @@ public final class LodRenderer {
 			maxGpuBytes(FarView.config()) >> 20, world.storagePending(), wk == null ? 0 : wk.queued(),
 			statEvicted, statDroppedFull, world.droppedFar.getAndSet(0), world.droppedCap.getAndSet(0),
 			world.heapPauses.getAndSet(0), LodWorld.heapTight(), statQuads / 1000, FarView.config().rQuadBudget / 1000);
+		FarView.LOG.info("Vantage timing (last 60 s): {}", timing());
 		statEvicted = 0;
 		statDroppedFull = 0;
+		worstMs = 0;
+		slowFrames = 0;
 	}
 
 	public void reset() {
