@@ -69,9 +69,10 @@ public final class EmbeddiumPage {
 				FarViewConfig.Device.class, () -> FarViewConfig.Device.parse(cfg().devicePreset), v -> cfg().applyDevice(v), v -> v.label, OptionImpact.HIGH),
 			enumOpt("LOD Quality", "Master detail scale. Lowest: minimal detail, best FPS. Low: better. Medium: balanced view and FPS. High: really good viewing. 5090: insane detail for very strong PCs. Changing a setting below afterwards overrides it.",
 				GenDetail.class, () -> cfg().rGenDetail, v -> cfg().applyQuality(v), v -> v.label, OptionImpact.HIGH),
-			intOpt("LOD Render Distance", "How far LOD terrain reaches, in chunks. Never past the world border when that limit is on.", 16, 1024, 16,
+			intOpt("LOD Render Distance", "How far LOD terrain reaches, in chunks. Never past the world border when that limit is on. The top setting reaches the world border.", 16, dev.farview.config.FarViewConfig.MAX_LOD_CHUNKS, 16,
 				() -> cfg().lodDistanceChunks > 0 ? cfg().lodDistanceChunks : cfg().rLodDistanceBlocks / 16,
-				v -> cfg().lodDistanceChunks = v, v -> Component.literal(v + " chunks"), OptionImpact.HIGH)));
+				v -> cfg().lodDistanceChunks = v,
+				v -> Component.literal(v >= dev.farview.config.FarViewConfig.MAX_LOD_CHUNKS ? "World Border" : v + " chunks"), OptionImpact.HIGH)));
 		groups.add(group(
 			boolOpt("Auto-Generate LODs", "On: unexplored terrain is generated as you move. Off: only saved LODs and LODs from chunks you load are shown.",
 				() -> cfg().generator, v -> cfg().generator = v),
@@ -93,7 +94,10 @@ public final class EmbeddiumPage {
 				v -> cfg().lodTexture = v, v -> Component.literal(v + "%"), null),
 			enumOpt("Ambient Occlusion", "Soft contact shadow where walls meet the ground. Off is free; Low is cheap; High is the most detailed.",
 				AO.class, () -> cfg().rAO, v -> cfg().ambientOcclusion = v.name(), v -> v.label, OptionImpact.LOW),
-			boolOpt("Extend Fog to LOD Edge", "Moves the distance fog out to the end of the LODs.", () -> cfg().extendFog, v -> cfg().extendFog = v),
+			boolOpt("LOD Fog", "Distance fog over the far LODs, like Distant Horizons. Off: no distance fog. Shader packs draw their own fog.",
+				() -> cfg().lodFog, v -> cfg().lodFog = v),
+			intOpt("Fog Start", "Where LOD fog begins, in percent of the LOD distance.", 0, 95, 5, () -> cfg().fogStart,
+				v -> cfg().fogStart = v, v -> Component.literal(v + "%"), null),
 			boolOpt("Zoom Detail", "More LOD detail while zoomed in.", () -> cfg().zoomDetail, v -> cfg().zoomDetail = v)));
 		groups.add(group(
 			boolOpt("LOD Lighting", "LODs react to light: torches, lanterns, lava and glowstone glow in the distance and the light they cast shows on far terrain. Works with Scalable Lux and Starlight.",

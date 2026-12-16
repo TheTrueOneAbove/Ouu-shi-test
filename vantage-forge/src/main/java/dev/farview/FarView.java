@@ -68,7 +68,16 @@ public final class FarView {
 
 	/** Where fog should end (0 = leave vanilla fog alone). */
 	public static float fogEndBlocks() {
-		return active() && config.extendFog ? config.rLodDistanceBlocks : 0f;
+		return active() ? config.rLodDistanceBlocks : 0f;
+	}
+
+	/** Distance fog start and end for LODs, in blocks: from {@code fogStart}% to the LOD edge, or past everything when LOD Fog is off. */
+	public static float fogStartBlocks() {
+		return config.lodFog ? fogEndBlocks() * Math.max(0, Math.min(99, config.fogStart)) / 100f : 1.0e9f;
+	}
+
+	public static float fogFarBlocks() {
+		return config.lodFog ? fogEndBlocks() : 2.0e9f;
 	}
 
 	// ------------------------------------------------------------------------------------------------

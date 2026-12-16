@@ -83,8 +83,8 @@ public final class VantageForge {
 			float end = FarView.fogEndBlocks() > 0 ? FarView.fogEndBlocks() : far;
 			GpuBackend.FOG[0] = 1.0e9f;
 			GpuBackend.FOG[1] = 1.0e9f;
-			GpuBackend.FOG[2] = end * 0.75f;
-			GpuBackend.FOG[3] = end;
+			GpuBackend.FOG[2] = FarView.fogEndBlocks() > 0 ? FarView.fogStartBlocks() : end * 0.75f;
+			GpuBackend.FOG[3] = FarView.fogEndBlocks() > 0 ? FarView.fogFarBlocks() : end;
 			FarView.beforeLevelRender();
 			if (FarView.drawInPassGl()) {
 				RenderSystem.depthMask(true);
@@ -101,8 +101,8 @@ public final class VantageForge {
 		float end = FarView.fogEndBlocks();
 		if (end <= 0 || e.getMode() != net.minecraft.client.renderer.FogRenderer.FogMode.FOG_TERRAIN) return;
 		if (e.getType() != net.minecraft.world.level.material.FogType.NONE) return;
-		e.setNearPlaneDistance(end * 0.75f);
-		e.setFarPlaneDistance(end);
+		e.setNearPlaneDistance(FarView.fogStartBlocks());
+		e.setFarPlaneDistance(FarView.fogFarBlocks());
 		e.setCanceled(true);
 	}
 
@@ -130,7 +130,7 @@ public final class VantageForge {
 				FarView.reloadConfig();
 				return say("LODs " + (cfg.enabled ? "enabled" : "disabled"));
 			}))
-			.then(literal("distance").then(argument("chunks", IntegerArgumentType.integer(16, 1024)).executes(c -> {
+			.then(literal("distance").then(argument("chunks", IntegerArgumentType.integer(16, FarViewConfig.MAX_LOD_CHUNKS)).executes(c -> {
 				FarViewConfig cfg = FarView.config();
 				cfg.lodDistanceChunks = IntegerArgumentType.getInteger(c, "chunks");
 				cfg.save();

@@ -1,9 +1,14 @@
-Vantage 0.3.0. **Not yet tested in-game.**
+Vantage 0.3.1. **Not yet tested in-game.**
 
 **Jars**
-- `vantage-0.3.0+mc26.3.jar`: Fabric 26.3
-- `vantage-0.3.0+mc26.2.jar`: Fabric 26.2
-- `Vantage-forge-1.20.1-0.3.0.jar`: Forge 1.20.1 (Embeddium/Oculus aware)
+- `vantage-0.3.1+mc26.3.jar`: Fabric 26.3
+- `vantage-0.3.1+mc26.2.jar`: Fabric 26.2
+- `Vantage-forge-1.20.1-0.3.1.jar`: Forge 1.20.1 (Embeddium/Oculus aware)
+
+**New in 0.3.1**
+- **LOD distance up to the world border.** The LOD Render Distance slider now goes to 4096 chunks; its top setting reads "World Border". LODs never go past the border (with "Limit to World Border" on). On a vanilla-size border they stop at 4096 chunks. `/vantage distance` takes 16-4096. Very far distances cost memory and generation time, especially on phones.
+- **LOD Fog option** (replaces "Extend Fog to LOD Edge"). On: distance fog over the far LODs, starting at **Fog Start** (default 80% of the LOD distance). Off: no distance fog. The game's fog is always moved to the LOD edge now, so it can no longer hide LODs. Shader packs draw their own fog.
+- All commands are `/vantage ...` (docs that still said `/farview` are fixed).
 
 **New in 0.3.0: real trees, DH-style**
 - **LOD trees now stand exactly where the real world has them.** Vantage runs the game's own tree step (vanilla's seeds, tree features, survival and biome checks) on its generated ground, like Distant Horizons does. Unlike DH, it skips the rest of chunk generation. No more guessed forests on plains or in places with no trees. Modded tree features work too; any that fail are skipped.
@@ -17,7 +22,7 @@ Vantage 0.3.0. **Not yet tested in-game.**
 - **Old generated LODs are remade once** with the new trees. Real-chunk LODs are kept.
 - **Holes inside your render distance:** chunks the game never loaded are now filled with LODs instead of being left empty.
 - **Shader pack water:** the LOD sea floor reaches full deep blue about 6 blocks down, so it looks less see-through under BSL.
-- **Stutter diagnosis:** `/farview stats` and the log now show the worst LOD frame of the last minute and where its time went.
+- **Stutter diagnosis:** `/vantage stats` and the log now show the worst LOD frame of the last minute and where its time went.
 
 **Fixes in 0.2.2**
 - **No more terrain from other worlds.** LODs were saved per world *name*, so every world called "New World" shared one LOD folder. Mountains from an old world showed up in a new one. LODs are now saved per name and seed. Old `farview/sp_<name>` folders are no longer used and can be deleted.
