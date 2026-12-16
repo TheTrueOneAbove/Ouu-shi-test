@@ -98,6 +98,9 @@ public final class SodiumConfig implements ConfigEntryPoint {
 				boolOpt("enabled", "LODs Enabled", "Master switch for all far terrain.", true, () -> cfg().enabled, v -> cfg().enabled = v),
 				boolOpt("water", "Transparent Water", "See the sea floor through LOD water.", true,
 					() -> cfg().transparentWater, v -> cfg().transparentWater = v),
+				boolOpt("packwater", "Shader Pack Water", "With a shader pack: On uses the pack's water (waves, reflections) on "
+					+ "LOD water, but some packs (BSL) show it fully clear. Off draws LOD water you can't see through, using "
+					+ "Water Opacity.", false, () -> cfg().shaderPackWater, v -> cfg().shaderPackWater = v),
 				intOpt("wopacity", "Water Opacity", "How see-through LOD water is.", 10, 100, 5, 73,
 					() -> Math.round(cfg().rWaterOpacity * 100), v -> cfg().waterOpacity = v, v -> Component.literal(v + "%"), null),
 				intOpt("texture", "Block Textures", "How strongly real block textures show on LODs.", 0, 200, 10, 100,

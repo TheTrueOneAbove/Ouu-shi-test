@@ -110,6 +110,9 @@ public final class FastGenerator {
 		int span = NodeKey.span(lvl);
 		int baseX = nx * span, baseZ = nz * span;
 		int k = ceiling ? Math.max(stepCols, 4) : stepCols;
+		// Far samples are cheap one by one: sample twice as densely there (interpolating across 4 columns of a far
+		// node smeared single hills over ~128 blocks, e.g. into the sea).
+		if (!ceiling && Compat.CHEAP_POINTS && k * s > 4 && k > 1) k >>= 1;
 		int g = 32 / k + 1;
 		Compat.BiomeSampler biomes = Compat.biomeSampler(generator, random);
 

@@ -10,6 +10,9 @@ import net.minecraft.world.level.levelgen.RandomState;
 public final class Compat {
 	private Compat() {}
 
+	/** Single-point height queries fall back to vanilla's slow per-column path here: keep far sampling sparse. */
+	public static final boolean CHEAP_POINTS = false;
+
 	public interface BiomeSampler {
 		Holder<Biome> get(int qx, int qy, int qz);
 	}
