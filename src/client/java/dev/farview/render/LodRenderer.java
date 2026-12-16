@@ -223,8 +223,11 @@ public final class LodRenderer {
 
 	private long maxGpuBytes(FarViewConfig cfg) {
 		// Shader-pack geometry is 13x larger per quad; allow it more room so the same distance still fits.
-		// On phones GPU memory is system RAM: the cap is the cap.
-		return quadBytes == Mesh.QUAD_BYTES || dev.farview.platform.DeviceProfile.get().isMobile() ? cfg.rMaxGpuBytes : cfg.rMaxGpuBytes * 3;
+		if (quadBytes == Mesh.QUAD_BYTES) return cfg.rMaxGpuBytes;
+		if (!dev.farview.platform.DeviceProfile.get().isMobile()) return cfg.rMaxGpuBytes * 3;
+		// Phones: GPU memory is system RAM, so only allow what the quad budget needs (drawn nodes plus parents
+		// and off-screen ones, about 3x), within the old limit.
+		return Math.min(cfg.rMaxGpuBytes * 3, Math.max(cfg.rMaxGpuBytes, cfg.rQuadBudget * quadBytes * 3));
 	}
 
 	private boolean drawable(LodNode n) {
@@ -410,6 +413,7 @@ public final class LodRenderer {
 				// GPU budget full and nothing can be evicted: drop this and the rest (farther) of this frame's meshes;
 				// they are meshed again after a pause. Holding them would pile up native memory.
 				m.free();
+				statDroppedFull++;
 				n.retryAfter = System.currentTimeMillis() + 3000;
 				continue;
 			}
@@ -491,6 +495,7 @@ public final class LodRenderer {
 		for (LodNode o : onGpu) if (o.lastTouched < cutoff) victims.add(o);
 		victims.sort((a, b) -> Double.compare(horizDist(b.level, b.x, b.z), horizDist(a.level, a.x, a.z)));
 		for (LodNode v : victims) {
+			statEvicted++;
 			freeGpu(v);
 			v.gpuVersion = -1;
 			off = arena.alloc(bytes);
@@ -750,6 +755,7 @@ public final class LodRenderer {
 	}
 
 	private long lastMemLog;
+	private int statEvicted, statDroppedFull;
 
 	/** One line every 60 s so a log shows at once whether anything keeps growing. */
 	private void logMemory(LodWorld world) {
@@ -759,10 +765,15 @@ public final class LodRenderer {
 		Runtime rt = Runtime.getRuntime();
 		var wk = FarView.workers();
 		FarView.LOG.info("Vantage memory: heap {}/{} MB, nodes {}, LOD data {} MB, unuploaded meshes {} MB, upload queue {}, "
-				+ "GPU arena {}/{} MB (cap {} MB), unsaved {}, worker queue {}",
+				+ "GPU arena {}/{} MB (cap {} MB), unsaved {}, worker queue {}; last 60 s: GPU evictions {}, dropped (GPU full) {}, "
+				+ "RAM drops far/cap {}/{}, heap pauses {} (heap tight now: {}), drawn quads {}k of {}k budget",
 			(rt.totalMemory() - rt.freeMemory()) >> 20, rt.maxMemory() >> 20, world.nodeCount(), world.dataBytes >> 20,
 			Mesh.LIVE_BYTES.get() >> 20, uploadQueue.size(), arena.used() >> 20, arena.size() >> 20,
-			maxGpuBytes(FarView.config()) >> 20, world.storagePending(), wk == null ? 0 : wk.queued());
+			maxGpuBytes(FarView.config()) >> 20, world.storagePending(), wk == null ? 0 : wk.queued(),
+			statEvicted, statDroppedFull, world.droppedFar.getAndSet(0), world.droppedCap.getAndSet(0),
+			world.heapPauses.getAndSet(0), LodWorld.heapTight(), statQuads / 1000, FarView.config().rQuadBudget / 1000);
+		statEvicted = 0;
+		statDroppedFull = 0;
 	}
 
 	public void reset() {
