@@ -46,6 +46,11 @@ public final class FastGenerator {
 	private final BlockState defaultBlock;
 	private final BlockState defaultFluid;
 	private final long seed;
+	/** Decorated chunks for {@link TreeData#place}, most recently used kept (a few KB each). */
+	private final java.util.Map<Long, TreeData.ChunkTrees> treeCache = java.util.Collections.synchronizedMap(
+		new java.util.LinkedHashMap<>(256, 0.75f, true) {
+			@Override protected boolean removeEldestEntry(java.util.Map.Entry<Long, TreeData.ChunkTrees> e) { return size() > 1024; }
+		});
 	/** False for the seed generator, whose built-in biomes have no tags bound. */
 	private boolean useTags = true;
 
@@ -122,7 +127,6 @@ public final class FastGenerator {
 			return b;
 		}
 
-		TreeField tf = trees && s < 8 ? buildTrees(baseX, baseZ, span, biomes) : null;
 		// One batched noise evaluation for the whole grid; per-column vanilla queries are the fallback.
 		int[] fast = Compat.heights(generator, random, level, baseX + (s >> 1), baseZ + (s >> 1), g, k * s);
 		int[] h = new int[g * g];
@@ -139,7 +143,7 @@ public final class FastGenerator {
 			}
 		}
 
-		java.util.TreeMap<Integer, Vox>[] vox = tf != null ? growTrees(tf, baseX, baseZ, span, s, k, g, h) : null;
+		java.util.TreeMap<Integer, Vox>[] vox = trees && s < 8 ? placeTrees(baseX, baseZ, span, s, k, g, h, biomes) : null;
 
 		for (int cz = 0; cz < 32; cz++) {
 			for (int cx = 0; cx < 32; cx++) {
@@ -197,8 +201,15 @@ public final class FastGenerator {
 			out[n++] = Seg.make(seaLevel - 1, top + 1, water, 15, fluidLight(), matOf(defaultFluid, table), false, fluidTex(table));
 		} else if (vox != null) {
 			n = trees(out, n, biome, top, wx, wz, table, vox, s);
-		} else if (trees && s >= 8 && slope <= 1.5f) {
-			n = canopySlab(out, n, biome, top, wx, wz, table);
+		} else if (trees && s >= 8 && slope <= 1.5f && biome != null && top >= seaLevel) {
+			// Far columns cover many trees, each under a pixel: tint the ground by the biome's canopy instead of
+			// drawing guessed tree geometry (no phantom forests, no extra quads).
+			java.util.List<TreeData.Spec> specs = TreeData.forBiome(biome.value());
+			if (!specs.isEmpty()) {
+				TreeData.Spec best = specs.get(0);
+				for (TreeData.Spec sp : specs) if (sp.perChunk() > best.perChunk()) best = sp;
+				capRgb = blend(capRgb, color(best.leaves(), table, biome, wx, wz), coverage(biome));
+			}
 		}
 		boolean lit = n == 0;
 		// Under water, sky light fades one level per block of depth, as in vanilla, so deep sea floors are
@@ -286,105 +297,11 @@ public final class FastGenerator {
 		return false;
 	}
 
-	private record Tree(int x, int z, float tint, TreeData.Spec spec) {}
-
 	/** The tree blocks at one height of a node column: how many cells of the column's area are logs and leaves. */
 	static final class Vox {
 		BlockState logState, leafState;
 		int logs, leaves;
 		float tint;
-	}
-
-	/** Trees of the chunks around one node, bucketed by chunk for quick lookup. */
-	private static final class TreeField {
-		final java.util.HashMap<Long, java.util.ArrayList<Tree>> buckets = new java.util.HashMap<>();
-	}
-
-	private static long bucket(int cx, int cz) { return ((long) cx << 32) ^ (cz & 0xFFFFFFFFL); }
-
-	private static long mix(long seed, int cx, int cz) {
-		long h = seed ^ (cx * 0x9E3779B97F4A7C15L) ^ (cz * 0xC2B2AE3D27D4EB4FL);
-		h ^= h >>> 32;
-		h *= 0xBF58476D1CE4E5B9L;
-		h ^= h >>> 29;
-		return h;
-	}
-
-	/**
-	 * Seed-driven tree layout for the chunks around a node: for each chunk, the biome's real tree features (from the
-	 * game's world generation data) say how many trees of which species to grow; their positions and heights come from a
-	 * random generator seeded with the world seed and the chunk, so the layout is the same every time and every
-	 * player gets the same forest. Positions are uniform random per chunk, like vanilla's placement.
-	 */
-	private TreeField buildTrees(int baseX, int baseZ, int span, Compat.BiomeSampler biomes) {
-		TreeField tf = new TreeField();
-		int cx0 = Math.floorDiv(baseX - 24, 16), cx1 = Math.floorDiv(baseX + span + 24, 16);
-		int cz0 = Math.floorDiv(baseZ - 24, 16), cz1 = Math.floorDiv(baseZ + span + 24, 16);
-		for (int cz = cz0; cz <= cz1; cz++) {
-			for (int cx = cx0; cx <= cx1; cx++) {
-				Holder<Biome> biome = biomes.get((cx * 16 + 8) >> 2, (seaLevel + 8) >> 2, (cz * 16 + 8) >> 2);
-				if (biome == null) continue;
-				java.util.List<TreeData.Spec> specs = TreeData.forBiome(biome.value());
-				if (specs.isEmpty()) continue;
-				net.minecraft.util.RandomSource r = net.minecraft.util.RandomSource.create(mix(seed, cx, cz));
-				// How many trees of which species this chunk gets.
-				java.util.ArrayList<TreeData.Spec> picks = new java.util.ArrayList<>();
-				for (TreeData.Spec sp : specs) {
-					int cnt = (int) sp.perChunk();
-					if (r.nextDouble() < sp.perChunk() - cnt) cnt++;
-					for (int i = 0; i < cnt; i++) picks.add(sp);
-				}
-				int total = Math.min(picks.size(), 96);
-				if (total == 0) continue;
-				// Spread them over the chunk on a jittered grid instead of dropping them at random: real forests have trees
-				// with some room between them, while random placement piles them into clumps and leaves bald patches.
-				int g = (int) Math.ceil(Math.sqrt(total));
-				int[] cells = new int[g * g];
-				for (int i = 0; i < cells.length; i++) cells[i] = i;
-				for (int i = cells.length - 1; i > 0; i--) {
-					int j = r.nextInt(i + 1), t = cells[i];
-					cells[i] = cells[j];
-					cells[j] = t;
-				}
-				float cs = 16.0f / g;
-				java.util.ArrayList<Tree> list = new java.util.ArrayList<>(total);
-				for (int i = 0; i < total; i++) {
-					TreeData.Spec sp = picks.get(r.nextInt(picks.size()));
-					int cell = cells[i];
-					int x = cx * 16 + Math.min(15, (int) ((cell % g + 0.15f + 0.7f * r.nextFloat()) * cs));
-					int z = cz * 16 + Math.min(15, (int) ((cell / g + 0.15f + 0.7f * r.nextFloat()) * cs));
-					// Every tree gets its own slightly different green, so a forest reads as individual trees.
-					float tint = 0.86f + 0.24f * r.nextFloat();
-					// Vanilla places trees on the heightmap, so an attempt inside an earlier tree's crown lands on its
-					// leaves and fails the sapling check: drop it, or jungles grow every one of their ~50 attempts.
-					boolean blocked = false;
-					for (Tree k : list) {
-						int rr = crown(k.spec), dx = x - k.x, dz = z - k.z;
-						if (dx * dx + dz * dz <= rr * rr) { blocked = true; break; }
-					}
-					if (!blocked) list.add(new Tree(x, z, tint, sp));
-				}
-				tf.buckets.put(bucket(cx, cz), list);
-			}
-		}
-		return tf;
-	}
-
-	// Weak: specs hold a world's registry objects and must not outlive it (like TreeData's own cache).
-	private static final java.util.Map<TreeData.Spec, Integer> CROWNS = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
-
-	/** Typical crown radius of a species, measured once by growing a few samples (the placer's radius undercounts big trees). */
-	static int crown(TreeData.Spec sp) {
-		return CROWNS.computeIfAbsent(sp, k -> {
-			int sum = 0;
-			for (int i = 0; i < 8; i++) {
-				int[] max = {0};
-				TreeData.grow(k, net.minecraft.util.RandomSource.create(i), BlockPos.ZERO, (p, st) -> {},
-					(p, st) -> max[0] = Math.max(max[0], Math.max(Math.abs(p.getX()), Math.abs(p.getZ()))));
-				sum += max[0];
-			}
-			return Math.max(1, Math.round(sum / 8f));
-		});
 	}
 
 	/** Expected canopy coverage (0..1) of a biome, for coarse columns that cover many trees. */
@@ -397,6 +314,13 @@ public final class FastGenerator {
 		return (float) Math.min(0.92, cov);
 	}
 
+	private static int blend(int a, int b, float t) {
+		int r = Math.round(((a >> 16) & 0xFF) * (1 - t) + ((b >> 16) & 0xFF) * t);
+		int g = Math.round(((a >> 8) & 0xFF) * (1 - t) + ((b >> 8) & 0xFF) * t);
+		int bl = Math.round((a & 0xFF) * (1 - t) + (b & 0xFF) * t);
+		return r << 16 | g << 8 | bl;
+	}
+
 	private static int shade(int rgb, float f) {
 		int r = Math.min(255, Math.round(((rgb >> 16) & 0xFF) * f));
 		int g = Math.min(255, Math.round(((rgb >> 8) & 0xFF) * f));
@@ -404,27 +328,21 @@ public final class FastGenerator {
 		return r << 16 | g << 8 | b;
 	}
 
-	/**
-	 * Grows every tree that can reach this node with the game's own tree placers, standing on the generated ground,
-	 * and files its blocks by node column. Coarse columns (2 or 4 blocks wide) collect all blocks of their area.
-	 */
+	/** The node's trees, placed by the game's own decoration step on our generated ground, filed by node column. */
 	@SuppressWarnings("unchecked")
-	private java.util.TreeMap<Integer, Vox>[] growTrees(TreeField tf, int baseX, int baseZ, int span, int s, int k, int g, int[] h) {
+	private java.util.TreeMap<Integer, Vox>[] placeTrees(int baseX, int baseZ, int span, int s, int k, int g, int[] h, Compat.BiomeSampler biomes) {
 		java.util.TreeMap<Integer, Vox>[] cols = new java.util.TreeMap[NodeData.COLUMNS];
-		for (java.util.ArrayList<Tree> list : tf.buckets.values()) {
-			for (Tree t : list) {
-				// Big trees (jungle and dark oak giants, fancy oaks) reach up to ~10 blocks from their trunk.
-				if (t.x < baseX - 12 || t.x >= baseX + span + 12 || t.z < baseZ - 12 || t.z >= baseZ + span + 12) continue;
-				int i = net.minecraft.util.Mth.clamp(Math.round((t.x - baseX - (s >> 1)) / (float) (k * s)), 0, g - 1);
-				int j = net.minecraft.util.Mth.clamp(Math.round((t.z - baseZ - (s >> 1)) / (float) (k * s)), 0, g - 1);
-				int ground = h[j * g + i];
-				if (ground < seaLevel) continue; // under water: no tree
-				net.minecraft.util.RandomSource r = net.minecraft.util.RandomSource.create(mix(seed ^ 0x5DEECE66DL, t.x, t.z));
-				TreeData.grow(t.spec, r, new BlockPos(t.x, ground, t.z),
-					(p, st) -> putVox(cols, baseX, baseZ, s, p, st, true, t.tint),
-					(p, st) -> putVox(cols, baseX, baseZ, s, p, st, false, t.tint));
-			}
-		}
+		int step = k * s, off = s >> 1;
+		java.util.function.IntBinaryOperator ground = (x, z) -> {
+			float fi = net.minecraft.util.Mth.clamp((x - baseX - off) / (float) step, 0f, g - 1f), fj = net.minecraft.util.Mth.clamp((z - baseZ - off) / (float) step, 0f, g - 1f);
+			int i0 = (int) fi, j0 = (int) fj, i1 = Math.min(i0 + 1, g - 1), j1 = Math.min(j0 + 1, g - 1);
+			float fx = fi - i0, fz = fj - j0;
+			float hf = (h[j0 * g + i0] * (1 - fx) + h[j0 * g + i1] * fx) * (1 - fz) + (h[j1 * g + i0] * (1 - fx) + h[j1 * g + i1] * fx) * fz;
+			return Math.round(hf);
+		};
+		TreeData.place(generator, seed, biomes, baseX, baseZ, baseX + span, baseZ + span, ground, seaLevel, minY, level.getHeight(), step, treeCache,
+			// Each ~3-block cell gets its own shade, so a forest reads as individual trees.
+			(p, st, log) -> putVox(cols, baseX, baseZ, s, p, st, log, 0.86f + 0.24f * ((hash(Math.floorDiv(p.getX(), 3), Math.floorDiv(p.getZ(), 3)) & 0xFF) / 255f)));
 		return cols;
 	}
 
@@ -495,20 +413,6 @@ public final class FastGenerator {
 		int rgb = shade(color(state, table, biome, wx, wz), log ? 0.92f + 0.16f * (tint - 0.86f) / 0.24f : tint);
 		int sky = first ? 15 : 14; // outer tree faces see the sky; 11-13 made LOD trees swamp-dark
 		out[n++] = Seg.make(hi, lo, rgb, sky, 0, log ? Seg.MAT_SOLID : Seg.MAT_LEAVES, false, table.tex(state));
-		return n;
-	}
-
-	/** Columns 8+ blocks wide cover many trees: an average canopy slab over the biome's main species. */
-	private int canopySlab(long[] out, int n, Holder<Biome> biome, int top, int wx, int wz, BlockColors.Table table) {
-		if (biome == null || top < seaLevel) return n;
-		java.util.List<TreeData.Spec> specs = TreeData.forBiome(biome.value());
-		if (specs.isEmpty() || hash(wx, wz) % 1000 >= coverage(biome) * 1000) return n;
-		TreeData.Spec best = specs.get(0);
-		for (TreeData.Spec sp : specs) if (sp.perChunk() > best.perChunk()) best = sp;
-		int height = Math.max(4, best.height().applyAsInt(net.minecraft.util.RandomSource.create(hash(wx * 7, wz * 13))));
-		int canopy = Math.max(3, height * 2 / 3);
-		int rgb = shade(color(best.leaves(), table, biome, wx, wz), 0.86f + 0.24f * ((hash(wx * 3, wz * 5) & 0xFF) / 255f));
-		out[n++] = Seg.make(top + height, top + height - canopy + 1, rgb, 15, 0, Seg.MAT_LEAVES, false, table.tex(best.leaves()));
 		return n;
 	}
 
