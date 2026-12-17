@@ -1,9 +1,6 @@
-## Vantage 0.3.7
+## Vantage 0.3.8
 
-Not tested in-game: built and type-checked only.
+First release tested in-game by an automated run (software GL on Linux): Fabric 26.3, Fabric 26.2 and Forge 1.20.1 boot, build a world, fly, teleport and quit with no Vantage errors. Not tested on phones, with Iris or with shader packs.
 
-Forge 1.20.1 (by Gemini, reviewed by Claude):
-- New **Pause Work Above** option in the Embeddium video settings, as on Fabric. Background LOD work pauses while frames take longer than this. 0 = never.
-- `/vantage stats` now shows unuploaded mesh memory, as on Fabric.
-
-Fabric 26.2/26.3: no code changes since 0.3.5.
+- Fix: after a teleport or fast flight, a band of missing terrain between your chunks and the far LOD. Workers were still busy generating the area you left; queued work nobody looks at for 5 s is now dropped, so the new area loads first.
+- New: scripted autotest (`tools/autotest.sh`, Forge CI job) used before every release.

@@ -99,6 +99,13 @@ public final class LodWorld {
 		if (closed) return;
 		// The camera moved on and the node was evicted while queued: don't generate data nobody will see.
 		if (n.removed) return;
+		// Queued before a teleport / fast flight and not wanted since: give the worker to nodes the camera needs now.
+		// Back to NONE + epoch bump, so the next selection asks again if it still wants it.
+		if (n.data == null && System.currentTimeMillis() - n.lastTouched > 5_000) {
+			n.state.set(LodNode.NONE);
+			epoch.incrementAndGet();
+			return;
+		}
 		try {
 			load0(n);
 		} catch (Throwable e) {
