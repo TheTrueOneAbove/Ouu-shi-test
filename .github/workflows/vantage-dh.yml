@@ -23,11 +23,15 @@ jobs:
             25
       - name: Build
         run: |
-          ./gradlew fabric:assemble -PmcVer=26.3.0 --no-daemon
-          ./gradlew fabric:assemble -PmcVer=26.2.0 --no-daemon
-          ./gradlew forge:assemble -PmcVer=1.20.1 --no-daemon -Porg.gradle.java.installations.fromEnv=JAVA_HOME_17_X64
           V=$(grep '^mod_version=' gradle.properties | cut -d= -f2)
-          mkdir -p out && cp fabric/build/libs/DistantHorizons-fabric-$V-26.3.jar fabric/build/libs/DistantHorizons-fabric-$V-26.2.jar forge/build/libs/DistantHorizons-forge-$V-1.20.1.jar out/
+          mkdir -p out
+          # clean between versions, like DH's buildAll: stale classes leak across mcVer
+          for t in fabric:26.3.0:26.3 fabric:26.2.0:26.2 forge:1.20.1:1.20.1; do
+            IFS=: read L MV N <<< "$t"
+            ./gradlew clean -PmcVer=$MV --no-daemon
+            ./gradlew $L:assemble -PmcVer=$MV --no-daemon -Porg.gradle.java.installations.fromEnv=JAVA_HOME_17_X64
+            cp $L/build/libs/DistantHorizons-$L-$V-$N.jar out/
+          done
           echo "V=$V" >> $GITHUB_ENV
       - name: Publish release
         if: github.ref == 'refs/heads/main'
