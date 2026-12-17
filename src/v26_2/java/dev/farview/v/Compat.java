@@ -10,6 +10,11 @@ import net.minecraft.world.level.levelgen.RandomState;
 public final class Compat {
 	private Compat() {}
 
+	/** Vanilla (or Sodium, which overwrites this) has built the section at pos and can draw it. */
+	public static boolean sectionReady(net.minecraft.core.BlockPos pos) {
+		return net.minecraft.client.Minecraft.getInstance().levelRenderer.isSectionCompiledAndVisible(pos);
+	}
+
 	/** Single-point height queries fall back to vanilla's slow per-column path here: keep far sampling sparse. */
 	public static final boolean CHEAP_POINTS = false;
 

@@ -143,6 +143,13 @@ public final class FastGenerator {
 			}
 		}
 
+		// Tints are averaged over neighbouring grid points so biome borders fade; past the node edge ask the source,
+		// which gives the neighbour node the same value there (no seam).
+		final int step = k * s, gg = g;
+		BiomeTint.Sampler tint = (x, z) -> {
+			int i = Math.round((x - baseX - (s >> 1)) / (float) step), j = Math.round((z - baseZ - (s >> 1)) / (float) step);
+			return i >= 0 && i < gg && j >= 0 && j < gg ? bio[j * gg + i] : biomes.get(x >> 2, seaLevel >> 2, z >> 2);
+		};
 		java.util.TreeMap<Integer, Vox>[] vox = trees && s < 8 ? placeTrees(baseX, baseZ, span, s, k, g, h, biomes) : null;
 
 		for (int cz = 0; cz < 32; cz++) {
@@ -158,7 +165,7 @@ public final class FastGenerator {
 				float slope = Math.max(Math.max(Math.abs(h00 - h10), Math.abs(h00 - h01)), Math.max(Math.abs(h11 - h10), Math.abs(h11 - h01))) / (k * s);
 				Holder<Biome> biome = bio[(fz < 0.5f ? j0 : j1) * g + (fx < 0.5f ? i0 : i1)];
 				int wx = baseX + cx * s + (s >> 1), wz = baseZ + cz * s + (s >> 1);
-				long[] segs = column(top, slope, biome, wx, wz, table, trees, s, vox == null ? null : vox[(cz << 5) | cx]);
+				long[] segs = column(top, slope, biome, tint, Math.max(4, step), wx, wz, table, trees, s, vox == null ? null : vox[(cz << 5) | cx]);
 				b.set(col, Columns.limit(segs, maxSegs), (byte) (NodeData.KNOWN | NodeData.GEN));
 			}
 		}
@@ -175,7 +182,7 @@ public final class FastGenerator {
 		return minY;
 	}
 
-	private long[] column(int top, float slope, Holder<Biome> biome, int wx, int wz, BlockColors.Table table, boolean trees, int s,
+	private long[] column(int top, float slope, Holder<Biome> biome, BiomeTint.Sampler tint, int tr, int wx, int wz, BlockColors.Table table, boolean trees, int s,
 						  java.util.TreeMap<Integer, Vox> vox) {
 		if (top < minY) return new long[0];
 		long[] out = new long[8 + (vox == null ? 0 : vox.size())];
@@ -193,11 +200,11 @@ public final class FastGenerator {
 			body = cb[1];
 		}
 
-		int capRgb = color(cap, table, biome, wx, wz);
-		int bodyRgb = color(body, table, biome, wx, wz);
+		int capRgb = color(cap, table, tint, tr, wx, wz);
+		int bodyRgb = color(body, table, tint, tr, wx, wz);
 
 		if (underwater) {
-			int water = color(defaultFluid, table, biome, wx, wz);
+			int water = color(defaultFluid, table, tint, tr, wx, wz);
 			out[n++] = Seg.make(seaLevel - 1, top + 1, water, 15, fluidLight(), matOf(defaultFluid, table), false, fluidTex(table));
 		} else if (vox != null) {
 			n = trees(out, n, biome, top, wx, wz, table, vox, s);
@@ -208,7 +215,7 @@ public final class FastGenerator {
 			if (!specs.isEmpty()) {
 				TreeData.Spec best = specs.get(0);
 				for (TreeData.Spec sp : specs) if (sp.perChunk() > best.perChunk()) best = sp;
-				capRgb = blend(capRgb, color(best.leaves(), table, biome, wx, wz), coverage(biome));
+				capRgb = blend(capRgb, color(best.leaves(), table, tint, tr, wx, wz), coverage(biome));
 			}
 		}
 		boolean lit = n == 0;
@@ -460,6 +467,15 @@ public final class FastGenerator {
 			}
 		}
 		return java.util.Arrays.copyOf(out, n);
+	}
+
+	private static int color(BlockState state, BlockColors.Table table, BiomeTint.Sampler tint, int r, int wx, int wz) {
+		int info = table.info(state);
+		if (!BlockColors.renderable(info)) {
+			if (state.getFluidState().isEmpty()) return 0x7F7F7F;
+			return BiomeTint.blendTint(BlockColors.TINT_WATER, tint, wx, wz, r);
+		}
+		return BiomeTint.color(info, tint, wx, wz, r);
 	}
 
 	private static int color(BlockState state, BlockColors.Table table, Holder<Biome> biome, int wx, int wz) {

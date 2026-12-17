@@ -219,6 +219,9 @@ public final class LodWorld {
 		ensureLoaded(n);
 		int ox = (snap.chunkX & 1) << 4, oz = (snap.chunkZ & 1) << 4;
 		synchronized (n) {
+			// The server resends chunks every time you walk back: unchanged data must not remesh this node, its
+			// neighbours and every coarser level again (that churn kept the CPU busy and the phone throttling).
+			if (same(n.data, cols, ox, oz)) return;
 			NodeData.Builder b = n.data.edit();
 			for (int z = 0; z < 16; z++) {
 				for (int x = 0; x < 16; x++) {
@@ -251,6 +254,7 @@ public final class LodWorld {
 						if ((f & NodeData.REAL) == 0) continue;
 						int pc = NodeData.idx(qx + x, qz + z);
 						long[] merged = Columns.downsample(cd.column(c00), cd.column(c10), cd.column(c01), cd.column(c11), lvl, maxSegs);
+						if ((pd.flags(pc) & NodeData.REAL) != 0 && java.util.Arrays.equals(merged, pd.column(pc))) continue;
 						b.set(pc, merged, (byte) (NodeData.KNOWN | NodeData.REAL));
 						changed = true;
 					}
@@ -265,6 +269,15 @@ public final class LodWorld {
 			afterChange(parent);
 			child = parent;
 		}
+	}
+
+	private static boolean same(NodeData d, long[][] cols, int ox, int oz) {
+		for (int z = 0; z < 16; z++)
+			for (int x = 0; x < 16; x++) {
+				int c = NodeData.idx(ox + x, oz + z);
+				if ((d.flags(c) & NodeData.REAL) == 0 || !java.util.Arrays.equals(d.column(c), cols[(z << 4) | x])) return false;
+			}
+		return true;
 	}
 
 	private void afterChange(LodNode n) {
