@@ -405,7 +405,7 @@ public final class LodRenderer {
 
 	/** Nodes of this level split into finer children closer than this (blocks). Set by the detail drop-off. */
 	private double splitDistance(int level, double detail) {
-		return detail * growPow[net.minecraft.util.Mth.clamp(level - 1, 0, growPow.length - 1)];
+		return splitD[net.minecraft.util.Mth.clamp(level - 1, 0, splitD.length - 1)];
 	}
 
 	private double zoom = 1.0, fwdX, fwdZ, halfView = 3.2;

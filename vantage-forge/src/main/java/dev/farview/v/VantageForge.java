@@ -101,6 +101,7 @@ public final class VantageForge {
 		float end = FarView.fogEndBlocks();
 		if (end <= 0 || e.getMode() != net.minecraft.client.renderer.FogRenderer.FogMode.FOG_TERRAIN) return;
 		if (e.getType() != net.minecraft.world.level.material.FogType.NONE) return;
+		if (end <= e.getFarPlaneDistance()) return; // LOD range shorter than vanilla: keep vanilla fog
 		e.setNearPlaneDistance(FarView.fogStartBlocks());
 		e.setFarPlaneDistance(FarView.fogFarBlocks());
 		e.setCanceled(true);
