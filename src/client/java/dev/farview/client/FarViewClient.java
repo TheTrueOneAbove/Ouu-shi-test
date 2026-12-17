@@ -29,6 +29,7 @@ public final class FarViewClient implements ClientModInitializer {
 		ClientChunkEvents.CHUNK_UNLOAD.register(FarView::onChunkUnload);
 		ClientTickEvents.END_CLIENT_TICK.register(mc -> {
 			FarView.tick();
+			AutoTest.tick(mc);
 		});
 		net.fabricmc.fabric.api.client.message.v1.ClientReceiveMessageEvents.ALLOW_GAME.register((msg, overlay) -> overlay || !FarView.onGameMessage(msg));
 		ClientLifecycleEvents.CLIENT_STOPPING.register(mc -> FarView.shutdown());
@@ -104,16 +105,21 @@ public final class FarViewClient implements ClientModInitializer {
 	}
 
 	private static int stats(CommandContext<FabricClientCommandSource> c) {
+		stats(m -> say(c, m));
+		return 1;
+	}
+
+	static void stats(java.util.function.Consumer<String> out) {
 		FarViewConfig cfg = FarView.config();
 		LodWorld w = FarView.world();
 		LodRenderer r = FarView.renderer();
 		Workers wk = FarView.workers();
-		say(c, "device " + DeviceProfile.get() + ", enabled " + cfg.enabled + ", LOD quality " + cfg.rGenDetail.label
+		out.accept("device " + DeviceProfile.get() + ", enabled " + cfg.enabled + ", LOD quality " + cfg.rGenDetail.label
 			+ (cfg.customized() ? " (custom)" : "") + ", radius " + (cfg.rLodDistanceBlocks / 16) + " chunks"
 			+ (r != null && r.backend().perNodeDraws() ? ", shader-pack mode" : "")
 			+ (r != null ? String.format(", adaptive detail %.0f%%", r.quality() * 100) : ""));
 		if (r != null) {
-			say(c, String.format("gpu %s (%s, %s draws), arena %.1f/%.1f MB in %d free gaps, drawn %d nodes, culled %d, %d draws, %.2fM quads, upload %d KB/frame, unuploaded meshes %.1f MB",
+			out.accept(String.format("gpu %s (%s, %s draws), arena %.1f/%.1f MB in %d free gaps, drawn %d nodes, culled %d, %d draws, %.2fM quads, upload %d KB/frame, unuploaded meshes %.1f MB",
 				r.backend().deviceName(), r.backend().backendName(),
 				r.backend().perNodeDraws() ? "per-node" : r.backend().supportsIndirect() && cfg.allowIndirectDraw ? "indirect" : "merged",
 				r.arena().used() / 1048576.0, r.arena().size() / 1048576.0, r.arena().freeBlocks(),
@@ -122,17 +128,16 @@ public final class FarViewClient implements ClientModInitializer {
 			for (int i = 0; i < r.statLevelNodes.length; i++) {
 				if (r.statLevelNodes[i] > 0) lv.append(String.format("L%d %d (%.0f)  ", i, r.statLevelNodes[i], r.statLevelNear[i]));
 			}
-			say(c, lv.toString());
+			out.accept(lv.toString());
 		}
 		if (w != null) {
 			long gen = w.generatedNodes.get();
-			say(c, String.format("nodes %d, generated %d (%.2f ms avg), chunks ingested %d, meshed %d, generator %s",
+			out.accept(String.format("nodes %d, generated %d (%.2f ms avg), chunks ingested %d, meshed %d, generator %s",
 				w.nodeCount(), gen, gen > 0 ? w.genNanos.get() / 1e6 / gen : 0.0, w.ingestedChunks.get(),
 				w.meshedNodes.get(), w.hasGenerator() ? "on" : "off"));
 		}
-		if (wk != null) say(c, "workers " + wk.threads() + ", busy " + wk.active() + ", queued " + wk.queued()
+		if (wk != null) out.accept("workers " + wk.threads() + ", busy " + wk.active() + ", queued " + wk.queued()
 			+ String.format(", frame %.1f ms", FarView.frameTimeMs()));
-		if (r != null) say(c, r.timing());
-		return 1;
+		if (r != null) out.accept(r.timing());
 	}
 }

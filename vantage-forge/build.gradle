@@ -16,7 +16,8 @@ minecraft {
             workingDirectory project.file('run')
             mods { farview { source sourceSets.main } }
         }
-        client {}
+        // CI autotest passes -Pautotest=true for the scripted in-game test.
+        client { property 'vantage.autotest', project.findProperty('autotest') ?: 'false' }
     }
 }
 

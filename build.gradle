@@ -18,6 +18,8 @@ base { archivesName = 'vantage' }
 
 loom {
 	splitEnvironmentSourceSets()
+	// tools/autotest.sh passes -Pautotest=true for the scripted in-game test.
+	runs { client { vmArg "-Dvantage.autotest=${project.findProperty('autotest') ?: 'false'}" } }
 	mods {
 		"farview" {
 			sourceSet sourceSets.main
