@@ -102,6 +102,7 @@ void main() {
     if (LodStyle.z > 0.0 && face >= 2 && mat != 1.0) {
         float reach = min(vInfo.x, 2.0);
         float ao = 1.0 - smoothstep(0.0, reach, vTex.z);
+        ao *= 1.0 - smoothstep(0.3, 1.0, px); // a 1-2 pixel tall shadow only aliases into dark lines: fade it out
         rgb *= 1.0 - 0.22 * LodStyle.z * ao;
     }
 

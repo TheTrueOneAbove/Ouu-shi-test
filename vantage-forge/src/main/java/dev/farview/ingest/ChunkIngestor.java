@@ -99,11 +99,12 @@ public final class ChunkIngestor {
 					if (bottom > top) continue;
 					// Under leaves (a tree trunk) there is still plenty of sky light; under solid rock much less.
 					int sky = i == 0 ? 15 : (r.mat[i - 1] == Seg.MAT_LEAVES || r.mat[i - 1] == Seg.MAT_WATER ? 13 : 7);
-					var biome = snap.biome(x, top, z);
-					int rgb = BiomeTint.color(r.topInfo[i], biome, wx0 + x, wz0 + z);
+					// shortcut: blends within the chunk only (neighbours are not in the snapshot), a seam can remain on chunk borders
+					BiomeTint.Sampler biome = (bx, bz) -> snap.biome(net.minecraft.util.Mth.clamp(bx - wx0, 0, 15), top, net.minecraft.util.Mth.clamp(bz - wz0, 0, 15));
+					int rgb = BiomeTint.color(r.topInfo[i], biome, wx0 + x, wz0 + z, 4);
 					int body = r.bodyInfo[i];
 					if (body != 0 && top > bottom) {
-						int bodyRgb = BiomeTint.color(body, biome, wx0 + x, wz0 + z);
+						int bodyRgb = BiomeTint.color(body, biome, wx0 + x, wz0 + z, 4);
 						if (bodyRgb != rgb || r.bodyTex[i] != r.topTex[i]) {
 							tmp[n++] = Seg.make(top, top, rgb, sky, r.emit[i], r.mat[i], true, r.topTex[i]);
 							tmp[n++] = Seg.make(top - 1, bottom, bodyRgb, sky, r.emit[i], BlockColors.material(body), false, r.bodyTex[i]);

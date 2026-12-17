@@ -9,6 +9,11 @@ import net.minecraft.world.level.levelgen.RandomState;
 public final class Compat {
 	private Compat() {}
 
+	/** Vanilla (or Sodium, which overwrites this) has built the section at pos and can draw it. */
+	public static boolean sectionReady(net.minecraft.core.BlockPos pos) {
+		return net.minecraft.client.Minecraft.getInstance().levelRenderer.isSectionCompiledAndVisible(pos, 0);
+	}
+
 	public interface BiomeSampler {
 		Holder<Biome> get(int qx, int qy, int qz);
 	}

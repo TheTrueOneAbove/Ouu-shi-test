@@ -15,6 +15,7 @@ public final class Arena {
 	public long size() { return size; }
 	public long used() { return used; }
 	public long highWater() { return highWater; }
+	public int freeBlocks() { return free.size(); }
 
 	/** Grow (or initialise) to a new size; the new tail becomes free space. */
 	public void grow(long newSize) {

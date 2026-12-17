@@ -113,9 +113,10 @@ public final class FarViewClient implements ClientModInitializer {
 			+ (r != null && r.backend().perNodeDraws() ? ", shader-pack mode" : "")
 			+ (r != null ? String.format(", adaptive detail %.0f%%", r.quality() * 100) : ""));
 		if (r != null) {
-			say(c, String.format("gpu %s (%s), arena %.1f/%.1f MB, drawn %d nodes, culled %d, %d draws, %.2fM quads, upload %d KB/frame, unuploaded meshes %.1f MB",
+			say(c, String.format("gpu %s (%s, %s draws), arena %.1f/%.1f MB in %d free gaps, drawn %d nodes, culled %d, %d draws, %.2fM quads, upload %d KB/frame, unuploaded meshes %.1f MB",
 				r.backend().deviceName(), r.backend().backendName(),
-				r.arena().used() / 1048576.0, r.arena().size() / 1048576.0,
+				r.backend().perNodeDraws() ? "per-node" : r.backend().supportsIndirect() && cfg.allowIndirectDraw ? "indirect" : "merged",
+				r.arena().used() / 1048576.0, r.arena().size() / 1048576.0, r.arena().freeBlocks(),
 				r.statDrawn, r.statCulled, r.statCommands, r.statQuads / 1e6, r.statUploadsKb, dev.farview.mesh.Mesh.LIVE_BYTES.get() / 1048576.0));
 			StringBuilder lv = new StringBuilder("nodes per level (nearest block): ");
 			for (int i = 0; i < r.statLevelNodes.length; i++) {

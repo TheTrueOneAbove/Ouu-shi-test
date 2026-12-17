@@ -156,9 +156,8 @@ public final class LodRenderer {
 		if (reselect) {
 			selEpoch = epoch; selTime = nowSel; selX = camX; selY = camY; selZ = camZ; selDetail = detail; selQuality = quality; selRadius = lodRadius;
 			selClip = clipRadius; selZoom = zoom; selBorder = borderOn; selFx = fwdX; selFz = fwdZ;
-			selChunks = level.getChunkSource().getLoadedChunksCount();
 			int scx = (int) Math.floor(camX / 16), scz = (int) Math.floor(camZ / 16);
-			if (chunks || scx != scanCX || scz != scanCZ || clipRadius != scanClip || loadedN == 0) {
+			if (scx != scanCX || scz != scanCZ || clipRadius != scanClip || loadedN == 0) {
 				scanCX = scx; scanCZ = scz; scanClip = clipRadius;
 				scanLoaded(level);
 			}
@@ -309,23 +308,38 @@ public final class LodRenderer {
 	private boolean[] loaded = new boolean[0];
 	private long nextChunkCheck;
 
-	/** Loaded chunks changed (checked at most twice a second: chunks stream in every frame while moving). */
+	/** Rescans which chunks vanilla can draw (at most twice a second); true if that changed. */
 	private boolean chunksChanged(ClientLevel lvl) {
 		long now = System.currentTimeMillis();
 		if (now < nextChunkCheck) return false;
 		nextChunkCheck = now + 500;
-		return lvl.getChunkSource().getLoadedChunksCount() != selChunks;
+		int scx = (int) Math.floor(camX / 16), scz = (int) Math.floor(camZ / 16);
+		boolean moved = scx != scanCX || scz != scanCZ || clipRadius != scanClip;
+		scanCX = scx; scanCZ = scz; scanClip = clipRadius;
+		return scanLoaded(lvl) || moved;
 	}
-	private int loadedX0, loadedZ0, loadedN, selChunks = -1;
+	private int loadedX0, loadedZ0, loadedN;
+	private final net.minecraft.core.BlockPos.MutableBlockPos scanPos = new net.minecraft.core.BlockPos.MutableBlockPos();
 
-	private void scanLoaded(ClientLevel lvl) {
+	/** A chunk counts only once vanilla (or Sodium) has built its surface section: before that it draws nothing there. */
+	private boolean scanLoaded(ClientLevel lvl) {
 		int r = clipRadius / 16 + 1;
-		loadedN = 2 * r + 1;
-		loadedX0 = (int) Math.floor(camX / 16) - r;
-		loadedZ0 = (int) Math.floor(camZ / 16) - r;
-		if (loaded.length < loadedN * loadedN) loaded = new boolean[loadedN * loadedN];
-		for (int j = 0; j < loadedN; j++)
-			for (int i = 0; i < loadedN; i++) loaded[j * loadedN + i] = lvl.getChunkSource().hasChunk(loadedX0 + i, loadedZ0 + j);
+		int n = 2 * r + 1, x0 = (int) Math.floor(camX / 16) - r, z0 = (int) Math.floor(camZ / 16) - r;
+		boolean changed = n != loadedN || x0 != loadedX0 || z0 != loadedZ0;
+		loadedN = n; loadedX0 = x0; loadedZ0 = z0;
+		if (loaded.length < n * n) loaded = new boolean[n * n];
+		for (int j = 0; j < n; j++)
+			for (int i = 0; i < n; i++) {
+				int cx = x0 + i, cz = z0 + j;
+				boolean ok = lvl.getChunkSource().hasChunk(cx, cz);
+				if (ok) {
+					int bx = cx * 16 + 8, bz = cz * 16 + 8;
+					int y = Math.max(lvl.getMinBuildHeight(), lvl.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.WORLD_SURFACE, bx, bz) - 1);
+					ok = net.minecraft.client.Minecraft.getInstance().levelRenderer.isChunkCompiled(scanPos.set(bx, y, bz));
+				}
+				if (loaded[j * n + i] != ok) { loaded[j * n + i] = ok; changed = true; }
+			}
+		return changed;
 	}
 
 	/** True if a chunk of this node inside the vanilla render distance is not loaded on the client. */
