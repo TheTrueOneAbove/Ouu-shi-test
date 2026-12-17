@@ -50,7 +50,7 @@ public final class VantageForge {
 
 	@SubscribeEvent
 	public void onTick(TickEvent.ClientTickEvent e) {
-		if (e.phase == TickEvent.Phase.END) FarView.tick();
+		if (e.phase == TickEvent.Phase.END) { FarView.tick(); AutoTest.tick(Minecraft.getInstance(), () -> stats(null)); }
 	}
 
 	@SubscribeEvent
@@ -182,6 +182,7 @@ public final class VantageForge {
 	}
 
 	private static int say(String msg) {
+		if (AutoTest.ON) AutoTest.LOG.info("stats " + msg);
 		Minecraft.getInstance().gui.getChat().addMessage(Component.literal("[Vantage] " + msg));
 		return 1;
 	}

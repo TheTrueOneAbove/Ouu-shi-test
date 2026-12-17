@@ -49,3 +49,35 @@ jobs:
         with:
           name: vantage-forge-jar
           path: vantage-forge/build/libs/*.jar
+  # Scripted in-game test (AutoTest.java) on software GL; log and screenshots come back as an artifact.
+  autotest:
+    if: github.ref != 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: vantage-forge
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.1.1
+      - run: sudo apt-get update -q && sudo apt-get install -yq xvfb libgl1-mesa-dri mesa-utils
+      - name: Run the game
+        run: |
+          mkdir -p run && printf 'onboardAccessibility:false\nmenuBackgroundBlurriness:0\n' > run/options.txt
+          xvfb-run -s "-screen 0 1280x720x24" timeout 1200 gradle runClient -Pautotest=true --no-daemon > run/gradle.log 2>&1 || true
+          grep -E "VANTAGE-AUTOTEST|FarView" run/logs/latest.log | grep -v " tick " || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vantage-forge-autotest
+          path: |
+            vantage-forge/run/logs/latest.log
+            vantage-forge/run/gradle.log
+            vantage-forge/run/screenshots/
+            vantage-forge/run/crash-reports/
