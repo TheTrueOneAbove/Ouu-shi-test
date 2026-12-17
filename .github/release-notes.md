@@ -1,11 +1,7 @@
-## Vantage 0.3.4
+## Vantage 0.3.5
 
 Not tested in-game: built and unit-checked only.
 
-- **Holes / sky gaps near you:** a loaded chunk now hides its LOD only once vanilla (or Sodium/Embeddium) has actually built it; rechecked every 0.5 s.
-- **Dark lines on terrain steps:** the wall contact shadow fades out when a step is only 1-2 pixels tall.
-- **Biome colour edges:** grass, foliage and water tint is blended over nearby biomes, so borders fade instead of switching hard.
-- **FPS dropping over time:** resending a chunk you already have (walking back) no longer remeshes it and its neighbours at every level; propagation stops at the first level that did not change.
-- `/vantage stats` shows the draw path and the arena's free-gap count.
-
-Known: blending inside client-loaded chunks stops at the chunk edge; the far ceiling path still switches biome colours hard.
+- **GPU memory clean-up:** when LOD memory gets fragmented (more than 32 free gaps), far nodes are moved down into the gaps, GPU-side, about 1 MB per frame. Neighbouring nodes then merge into fewer draws and the buffer stops growing. It backs off for 2 s when nothing can move.
+- Watch `/vantage stats`: the free-gap count should drop over time.
+- If you see garbled or misplaced LODs, report it: that would mean a bad move.

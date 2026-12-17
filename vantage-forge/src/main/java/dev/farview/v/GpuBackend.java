@@ -81,6 +81,17 @@ public final class GpuBackend implements RenderBackend {
 	}
 
 	@Override
+	public boolean move(long from, long to, long bytes) {
+		if (arena == 0) return false;
+		GL15.glBindBuffer(GL31.GL_COPY_READ_BUFFER, arena);
+		GL15.glBindBuffer(GL31.GL_COPY_WRITE_BUFFER, arena);
+		GL31.glCopyBufferSubData(GL31.GL_COPY_READ_BUFFER, GL31.GL_COPY_WRITE_BUFFER, from, to, bytes);
+		GL15.glBindBuffer(GL31.GL_COPY_READ_BUFFER, 0);
+		GL15.glBindBuffer(GL31.GL_COPY_WRITE_BUFFER, 0);
+		return true;
+	}
+
+	@Override
 	public void upload(long offset, ByteBuffer data) {
 		if (arena == 0 || data == null || !data.hasRemaining()) return;
 		GL15.glBindBuffer(GL15.GL_ARRAY_BUFFER, arena);

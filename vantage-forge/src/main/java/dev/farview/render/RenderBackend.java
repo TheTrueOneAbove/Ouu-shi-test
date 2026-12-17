@@ -32,6 +32,9 @@ public interface RenderBackend {
 	/** Upload quads; must be called outside a render pass. */
 	void upload(long offset, ByteBuffer data);
 
+	/** Copy bytes inside the arena between non-overlapping ranges (GPU side); false when unsupported. */
+	default boolean move(long from, long to, long bytes) { return false; }
+
 	/**
 	 * Upload this frame's per-batch uniforms and draw commands; called before the main pass starts.
 	 * @param uniforms {@code batches * UNIFORM_SLOT} bytes
