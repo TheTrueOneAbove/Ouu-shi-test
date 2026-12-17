@@ -146,15 +146,22 @@ public final class LodRenderer {
 		// memory changed. Otherwise last frame's list is still right, which saves walking thousands of nodes per frame.
 		long epoch = world.epoch.get() * 31 + renderEpoch;
 		double mdx = camX - selX, mdy = camY - selY, mdz = camZ - selZ;
-		boolean reselect = epoch != selEpoch || mdx * mdx + mdy * mdy + mdz * mdz >= 16.0 || detail != selDetail || quality != selQuality
+		boolean chunks = chunksChanged(level);
+		long nowSel = System.currentTimeMillis();
+		// LOD data / GPU changes come every frame while loading: reselect for them at most every 100 ms (a full tree walk).
+		boolean reselect = (epoch != selEpoch && nowSel - selTime >= 100) || mdx * mdx + mdy * mdy + mdz * mdz >= 16.0 || detail != selDetail || quality != selQuality
 			|| lodRadius != selRadius || clipRadius != selClip || zoom != selZoom || borderOn != selBorder
-			|| chunksChanged(level)
+			|| chunks
 			|| (zoom < 0.85 && Math.abs(fwdX - selFx) + Math.abs(fwdZ - selFz) > 0.12);
 		if (reselect) {
-			selEpoch = epoch; selX = camX; selY = camY; selZ = camZ; selDetail = detail; selQuality = quality; selRadius = lodRadius;
+			selEpoch = epoch; selTime = nowSel; selX = camX; selY = camY; selZ = camZ; selDetail = detail; selQuality = quality; selRadius = lodRadius;
 			selClip = clipRadius; selZoom = zoom; selBorder = borderOn; selFx = fwdX; selFz = fwdZ;
 			selChunks = level.getChunkSource().getLoadedChunksCount();
-			scanLoaded(level);
+			int scx = (int) Math.floor(camX / 16), scz = (int) Math.floor(camZ / 16);
+			if (chunks || scx != scanCX || scz != scanCZ || clipRadius != scanClip || loadedN == 0) {
+				scanCX = scx; scanCZ = scz; scanClip = clipRadius;
+				scanLoaded(level);
+			}
 			draw.clear();
 			drawClip.clear();
 			int top = 0;
@@ -370,7 +377,8 @@ public final class LodRenderer {
 		quality = Math.clamp(Math.round(s * 10) / 10.0, 0.5, 1.0);
 	}
 
-	private long selEpoch = -1, renderEpoch;
+	private long selEpoch = -1, renderEpoch, selTime;
+	private int scanCX = Integer.MIN_VALUE, scanCZ, scanClip = -1;
 	private double selQuality, selX, selY, selZ, selDetail, selZoom, selFx, selFz;
 	private int selRadius, selClip;
 	private boolean selBorder;
@@ -447,8 +455,18 @@ public final class LodRenderer {
 			return;
 		}
 		// Nearest first.
-		uploadQueue.sort((a, b) -> Double.compare(
-			horizDist(a.level, a.x, a.z) / a.span(), horizDist(b.level, b.x, b.z) / b.span()));
+		// Keys once per node (not a sqrt per compare): distance/span quantized high, queue index low 24 bits.
+		int qn = uploadQueue.size();
+		if (sortKeys.length < qn) sortKeys = new long[Math.max(qn, sortKeys.length * 2)];
+		for (int k = 0; k < qn; k++) {
+			LodNode u = uploadQueue.get(k);
+			sortKeys[k] = ((long) (horizDist(u.level, u.x, u.z) / u.span() * 256.0) << 24) | k;
+		}
+		java.util.Arrays.sort(sortKeys, 0, qn);
+		List<LodNode> sorted = new ArrayList<>(qn);
+		for (int k = 0; k < qn; k++) sorted.add(uploadQueue.get((int) (sortKeys[k] & 0xFFFFFF)));
+		uploadQueue.clear();
+		uploadQueue.addAll(sorted);
 		long budget = cfg.rUploadBudget, spent = 0;
 		// Also a time cap: with vsync a single slow frame is a visible stutter, so uploads never take more than ~1.5 ms.
 		long deadline = System.nanoTime() + 1_500_000L;
@@ -640,6 +658,7 @@ public final class LodRenderer {
 		long nowMs = System.currentTimeMillis();
 		for (int i = 0; i < n; i++) {
 			LodNode d = draw.get(i);
+			if (d.gpuOffset < 0) { visMask[i] = 0; continue; } // evicted since the (throttled) last selection
 			float minX = (float) (d.minBlockX() - camX), minZ = (float) (d.minBlockZ() - camZ);
 			float maxX = minX + d.span(), maxZ = minZ + d.span();
 			float minY = (float) (d.minY - camY), maxY = (float) (d.maxY + 1 - camY);
@@ -678,6 +697,7 @@ public final class LodRenderer {
 					if (vis == 0) continue;
 					LodNode d = draw.get(i);
 					if (d.gpuOrigin != wantOrigin || drawClip.get(i) != wantClip) continue;
+					curNode = i;
 					int base;
 					if (perNode) {
 						// Each node is its own vertex range: never merge across nodes.
@@ -755,6 +775,10 @@ public final class LodRenderer {
 
 	private int lastCmdEnd = -1;
 
+	/** Draw-list index of each command's node (commands never span nodes in per-node mode). */
+	private int[] cmdNode = new int[4096];
+	private int curNode;
+
 	private int addCommand(int cmd, int firstInstance, int count) {
 		if (firstInstance == lastCmdEnd && cmd > 0) {
 			// Contiguous with the previous command: extend it instead of adding a draw.
@@ -765,6 +789,7 @@ public final class LodRenderer {
 		lastCmdEnd = firstInstance + count;
 		if ((cmd + 1) * 4 > cmdArray.length) {
 			cmdArray = java.util.Arrays.copyOf(cmdArray, cmdArray.length * 2);
+			cmdNode = java.util.Arrays.copyOf(cmdNode, cmdArray.length / 4);
 			MemoryUtil.memFree(commands);
 			commands = MemoryUtil.memAlloc(cmdArray.length * 4);
 		}
@@ -773,6 +798,7 @@ public final class LodRenderer {
 		cmdArray[o + 1] = count;
 		cmdArray[o + 2] = 0;
 		cmdArray[o + 3] = firstInstance;
+		cmdNode[cmd] = curNode;
 		return cmd + 1;
 	}
 
@@ -822,7 +848,58 @@ public final class LodRenderer {
 	/** Called from Iris' shadow pass: draw the LODs that are away from the real chunks into the shadow map. */
 	public void drawShadow(org.joml.Matrix4f modelView, org.joml.Matrix4f projection, double cx, double cy, double cz) {
 		if (!active || batchCount == 0 || !FarView.config().lodShadows) return;
-		backend.drawShadow(batches, batchCount, cmdArray, modelView, projection, (float) (camX - cx), (float) (camY - cy), (float) (camZ - cz));
+		if (!backend.perNodeDraws()) {
+			backend.drawShadow(batches, batchCount, cmdArray, modelView, projection, (float) (camX - cx), (float) (camY - cy), (float) (camZ - cz));
+			return;
+		}
+		// The shadow map only covers the pack's shadow distance: drop nodes outside the shadow frustum, which
+		// otherwise cost a draw call each out to the full LOD distance.
+		shadowFrustum.set(shadowMvp.set(projection).mul(modelView));
+		shadowFilter(shadowFrustum, cx, cy, cz);
+		if (shadowBatchCount > 0)
+			backend.drawShadow(shadowBatches, shadowBatchCount, shadowCmds, modelView, projection, (float) (camX - cx), (float) (camY - cy), (float) (camZ - cz));
+	}
+
+	private final Matrix4f shadowMvp = new Matrix4f();
+	private final FrustumIntersection shadowFrustum = new FrustumIntersection();
+	private final RenderBackend.Batch[] shadowBatches = new RenderBackend.Batch[8];
+	private int shadowBatchCount;
+	private int[] shadowCmds = new int[4 * 1024];
+
+	/** Copies the opaque, unclipped commands whose node is in the frustum (boxes relative to cx/cy/cz) into shadowCmds/shadowBatches. */
+	int shadowFilter(FrustumIntersection f, double cx, double cy, double cz) {
+		int out = 0;
+		shadowBatchCount = 0;
+		for (int b = 0; b < batchCount; b++) {
+			RenderBackend.Batch src = batches[b];
+			if (src.water || src.clip) continue;
+			int first = out, lastNode = -1;
+			boolean lastVis = false;
+			for (int c = src.firstCommand, e = c + src.commandCount; c < e; c++) {
+				int ni = cmdNode[c];
+				if (ni != lastNode) {
+					lastNode = ni;
+					LodNode d = draw.get(ni);
+					float x0 = (float) (d.minBlockX() - cx), z0 = (float) (d.minBlockZ() - cz);
+					lastVis = f.testAab(x0, (float) (d.minY - cy), z0, x0 + d.span(), (float) (d.maxY + 1 - cy), z0 + d.span());
+				}
+				if (!lastVis) continue;
+				if ((out + 1) * 4 > shadowCmds.length) shadowCmds = java.util.Arrays.copyOf(shadowCmds, shadowCmds.length * 2);
+				System.arraycopy(cmdArray, c * 4, shadowCmds, out * 4, 4);
+				out++;
+			}
+			if (out == first) continue;
+			RenderBackend.Batch dst = shadowBatches[shadowBatchCount];
+			if (dst == null) dst = shadowBatches[shadowBatchCount] = new RenderBackend.Batch();
+			dst.uniformSlot = src.uniformSlot;
+			dst.clip = false;
+			dst.water = false;
+			dst.ox = src.ox; dst.oy = src.oy; dst.oz = src.oz;
+			dst.firstCommand = first;
+			dst.commandCount = out - first;
+			shadowBatchCount++;
+		}
+		return out;
 	}
 
 	private long lastMemLog;

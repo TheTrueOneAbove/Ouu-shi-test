@@ -146,15 +146,22 @@ public final class LodRenderer {
 		// memory changed. Otherwise last frame's list is still right, which saves walking thousands of nodes per frame.
 		long epoch = world.epoch.get() * 31 + renderEpoch;
 		double mdx = camX - selX, mdy = camY - selY, mdz = camZ - selZ;
-		boolean reselect = epoch != selEpoch || mdx * mdx + mdy * mdy + mdz * mdz >= 16.0 || detail != selDetail || quality != selQuality
+		boolean chunks = chunksChanged(level);
+		long nowSel = System.currentTimeMillis();
+		// LOD data / GPU changes come every frame while loading: reselect for them at most every 100 ms (a full tree walk).
+		boolean reselect = (epoch != selEpoch && nowSel - selTime >= 100) || mdx * mdx + mdy * mdy + mdz * mdz >= 16.0 || detail != selDetail || quality != selQuality
 			|| lodRadius != selRadius || clipRadius != selClip || zoom != selZoom || borderOn != selBorder
-			|| chunksChanged(level)
+			|| chunks
 			|| (zoom < 0.85 && Math.abs(fwdX - selFx) + Math.abs(fwdZ - selFz) > 0.12);
 		if (reselect) {
-			selEpoch = epoch; selX = camX; selY = camY; selZ = camZ; selDetail = detail; selQuality = quality; selRadius = lodRadius;
+			selEpoch = epoch; selTime = nowSel; selX = camX; selY = camY; selZ = camZ; selDetail = detail; selQuality = quality; selRadius = lodRadius;
 			selClip = clipRadius; selZoom = zoom; selBorder = borderOn; selFx = fwdX; selFz = fwdZ;
 			selChunks = level.getChunkSource().getLoadedChunksCount();
-			scanLoaded(level);
+			int scx = (int) Math.floor(camX / 16), scz = (int) Math.floor(camZ / 16);
+			if (chunks || scx != scanCX || scz != scanCZ || clipRadius != scanClip || loadedN == 0) {
+				scanCX = scx; scanCZ = scz; scanClip = clipRadius;
+				scanLoaded(level);
+			}
 			draw.clear();
 			drawClip.clear();
 			int top = 0;
@@ -370,7 +377,8 @@ public final class LodRenderer {
 		quality = net.minecraft.util.Mth.clamp(Math.round(s * 10) / 10.0, 0.5, 1.0);
 	}
 
-	private long selEpoch = -1, renderEpoch;
+	private long selEpoch = -1, renderEpoch, selTime;
+	private int scanCX = Integer.MIN_VALUE, scanCZ, scanClip = -1;
 	private double selQuality, selX, selY, selZ, selDetail, selZoom, selFx, selFz;
 	private int selRadius, selClip;
 	private boolean selBorder;
@@ -447,8 +455,18 @@ public final class LodRenderer {
 			return;
 		}
 		// Nearest first.
-		uploadQueue.sort((a, b) -> Double.compare(
-			horizDist(a.level, a.x, a.z) / a.span(), horizDist(b.level, b.x, b.z) / b.span()));
+		// Keys once per node (not a sqrt per compare): distance/span quantized high, queue index low 24 bits.
+		int qn = uploadQueue.size();
+		if (sortKeys.length < qn) sortKeys = new long[Math.max(qn, sortKeys.length * 2)];
+		for (int k = 0; k < qn; k++) {
+			LodNode u = uploadQueue.get(k);
+			sortKeys[k] = ((long) (horizDist(u.level, u.x, u.z) / u.span() * 256.0) << 24) | k;
+		}
+		java.util.Arrays.sort(sortKeys, 0, qn);
+		List<LodNode> sorted = new ArrayList<>(qn);
+		for (int k = 0; k < qn; k++) sorted.add(uploadQueue.get((int) (sortKeys[k] & 0xFFFFFF)));
+		uploadQueue.clear();
+		uploadQueue.addAll(sorted);
 		long budget = cfg.rUploadBudget, spent = 0;
 		// Also a time cap: with vsync a single slow frame is a visible stutter, so uploads never take more than ~1.5 ms.
 		long deadline = System.nanoTime() + 1_500_000L;
@@ -640,6 +658,7 @@ public final class LodRenderer {
 		long nowMs = System.currentTimeMillis();
 		for (int i = 0; i < n; i++) {
 			LodNode d = draw.get(i);
+			if (d.gpuOffset < 0) { visMask[i] = 0; continue; } // evicted since the (throttled) last selection
 			float minX = (float) (d.minBlockX() - camX), minZ = (float) (d.minBlockZ() - camZ);
 			float maxX = minX + d.span(), maxZ = minZ + d.span();
 			float minY = (float) (d.minY - camY), maxY = (float) (d.maxY + 1 - camY);
