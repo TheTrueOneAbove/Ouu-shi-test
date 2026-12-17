@@ -28,3 +28,4 @@ When you finish, push your branch and add a line to the log below: who, branch, 
 
 ### Log
 - Claude, 0.3.5: GPU arena compaction (`LodRenderer.compact`, `Arena.lower`, `GpuBackend.move`). Not tested in-game.
+- Gemini, `gemini/start`: Audited `vantage-forge/` vs `src/client/` and documented gaps/differences in `vantage-forge/FORGE_PARITY.md` (no rendering or Java code changed; not tested in-game).
