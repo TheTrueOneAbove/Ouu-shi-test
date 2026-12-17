@@ -478,14 +478,4 @@ public final class FastGenerator {
 		h ^= h >>> 29;
 		return (int) (h & 0x7FFFFFFF);
 	}
-
-	private float valueNoise(float x, float z) {
-		int xi = (int) Math.floor(x), zi = (int) Math.floor(z);
-		float fx = x - xi, fz = z - zi;
-		fx = fx * fx * (3 - 2 * fx);
-		fz = fz * fz * (3 - 2 * fz);
-		float a = (hash(xi, zi) & 1023) / 1023f, b = (hash(xi + 1, zi) & 1023) / 1023f;
-		float c = (hash(xi, zi + 1) & 1023) / 1023f, d = (hash(xi + 1, zi + 1) & 1023) / 1023f;
-		return (a * (1 - fx) + b * fx) * (1 - fz) + (c * (1 - fx) + d * fx) * fz;
-	}
 }

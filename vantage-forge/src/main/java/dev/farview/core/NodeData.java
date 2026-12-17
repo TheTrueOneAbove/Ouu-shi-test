@@ -37,12 +37,13 @@ public final class NodeData {
 	/** Most segments in any one column. */
 	public final int maxColumnSegments;
 	// Cached reduced copy for the last vertical-quality limit asked for (immutable, so safe to share).
-	private volatile NodeData limitedView;
-	private volatile int limitedFor = -1;
+	private record Limited(int maxSegs, NodeData view) {}
+	private volatile Limited limited; // one field, so view and key are always read together
 
 	/** Approximate heap size, including the cached reduced copy. */
 	public long bytes() {
-		NodeData v = limitedView;
+		Limited l = limited;
+		NodeData v = l == null ? null : l.view;
 		return 96L + segs.length * 8L + offsets.length * 4L + flags.length + (v != null && v != this ? v.segs.length * 8L : 0);
 	}
 
@@ -75,8 +76,8 @@ public final class NodeData {
 	 */
 	public NodeData limited(int maxSegs) {
 		if (maxColumnSegments <= maxSegs) return this;
-		NodeData v = limitedView;
-		if (v != null && limitedFor == maxSegs) return v;
+		Limited l = limited;
+		if (l != null && l.maxSegs == maxSegs) return l.view;
 		Builder b = new Builder();
 		for (int c = 0; c < COLUMNS; c++) {
 			long[] col = column(c);
@@ -84,9 +85,8 @@ public final class NodeData {
 			if (lim < 2 && col.length >= 2 && Seg.mat(col[0]) == Seg.MAT_WATER) lim = 2;
 			b.set(c, Columns.limit(col, lim), flags[c]);
 		}
-		v = b.build();
-		limitedView = v;
-		limitedFor = maxSegs;
+		NodeData v = b.build();
+		limited = new Limited(maxSegs, v);
 		return v;
 	}
 

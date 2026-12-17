@@ -487,6 +487,9 @@ public final class LodWorld {
 	}
 
 	public void purge() {
+		// workers.clear() may drop a queued maintain/ingest task whose finally would reset these.
+		maintaining.set(false);
+		pendingIngest.set(0);
 		for (LodNode n : nodes.values()) {
 			n.removed = true;
 			evicted.add(n);

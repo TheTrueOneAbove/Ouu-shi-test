@@ -1,9 +1,15 @@
-Vantage 0.3.1. **Not yet tested in-game.**
+Vantage 0.3.2. **Not yet tested in-game.**
 
 **Jars**
-- `vantage-0.3.1+mc26.3.jar`: Fabric 26.3
-- `vantage-0.3.1+mc26.2.jar`: Fabric 26.2
-- `Vantage-forge-1.20.1-0.3.1.jar`: Forge 1.20.1 (Embeddium/Oculus aware)
+- `vantage-0.3.2+mc26.3.jar`: Fabric 26.3
+- `vantage-0.3.2+mc26.2.jar`: Fabric 26.2
+- `Vantage-forge-1.20.1-0.3.2.jar`: Forge 1.20.1 (Embeddium/Oculus aware)
+
+**New in 0.3.2: fixes**
+- **Fixed: LODs stopped saving after `/vantage purge`.** A purge during background upkeep could leave upkeep stuck, so the world never saved or freed memory again until you restarted.
+- **Fixed:** changing the Vertical Quality setting while LODs were building could, rarely, mesh a node with the wrong layer count.
+- Removed unused generator code.
+- **Frame generation:** not built into Vantage. For it, install the FrameGen mod by Screamix (github.com/Screamix1/FrameGen, 26.2–26.4) alongside Vantage.
 
 **New in 0.3.1**
 - **LOD distance up to the world border.** The LOD Render Distance slider now goes to 4096 chunks; its top setting reads "World Border". LODs never go past the border (with "Limit to World Border" on). On a vanilla-size border they stop at 4096 chunks. `/vantage distance` takes 16-4096. Very far distances cost memory and generation time, especially on phones.
