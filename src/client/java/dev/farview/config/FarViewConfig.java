@@ -68,6 +68,8 @@ public final class FarViewConfig {
 	public boolean zoomDetail = true;
 	/** Distance fog over the far LODs (DH-style); off = no distance fog. The game's fog is always moved to the LOD edge. */
 	public boolean lodFog = true;
+	/** Show one extra predicted frame after each real one (26.3 only). */
+	public boolean frameGeneration = false;
 	/** Where LOD fog starts, in percent of the LOD distance. */
 	public int fogStart = 80;
 	/** Never draw or generate LODs beyond the world border. */
