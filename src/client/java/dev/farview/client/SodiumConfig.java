@@ -119,7 +119,10 @@ public final class SodiumConfig implements ConfigEntryPoint {
 				intOpt("fogstart", "Fog Start", "Where LOD fog begins, in percent of the LOD distance.", 0, 95, 5, 80,
 					() -> cfg().fogStart, v -> cfg().fogStart = v, v -> Component.literal(v + "%"), null),
 				boolOpt("zoom", "Zoom Detail", "More LOD detail while zoomed in (Zoomify, OptiFine zoom).", true,
-					() -> cfg().zoomDetail, v -> cfg().zoomDetail = v))));
+					() -> cfg().zoomDetail, v -> cfg().zoomDetail = v),
+				boolOpt("framegen", "Frame Generation", "Experimental, 26.3 only. Shows an extra predicted frame between real "
+					+ "frames for smoother turning. Best with VSync on and FPS under half your refresh rate. Moving things "
+					+ "don't get in-between frames.", false, () -> cfg().frameGeneration, v -> cfg().frameGeneration = v))));
 		m.addPage(page("Seed Generation",
 			group(
 				boolOpt("lighting", "LOD Lighting", "LODs react to light: torches, lanterns, lava and glowstone glow in the "

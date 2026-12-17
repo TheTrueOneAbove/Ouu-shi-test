@@ -3,7 +3,9 @@
   "package": "dev.farview.v.mixin",
   "compatibilityLevel": "JAVA_25",
   "client": [
-    "LevelRendererMixin"
+    "LevelRendererMixin",
+    "MinecraftMixin",
+    "GameRendererMixin"
   ],
   "injectors": { "defaultRequire": 1 }
 }
