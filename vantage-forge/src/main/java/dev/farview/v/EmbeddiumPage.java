@@ -119,6 +119,9 @@ public final class EmbeddiumPage {
 			intOpt("Memory Limit", "Most RAM LOD data may keep; far, off-screen LODs are freed first. 0 = Auto (matches the GPU Memory Cap).", 0, 4096, 64,
 				() -> Math.max(0, cfg().maxRamMb), v -> cfg().maxRamMb = v == 0 ? -1 : v,
 				v -> v == 0 ? Component.literal("Auto") : Component.literal(v + " MB"), null),
+			intOpt("Pause Work Above", "Background work pauses while frames take longer than this. 0 = never.", 0, 60, 1,
+				() -> cfg().rThrottleMs, v -> cfg().throttleFrameMs = v,
+				v -> v == 0 ? Component.literal("Never") : Component.literal(v + " ms"), null),
 			boolOpt("Adaptive Quality", "Lowers LOD detail automatically when FPS drops below the target.", () -> cfg().adaptiveQuality, v -> cfg().adaptiveQuality = v),
 			intOpt("Target FPS", "Frame rate Adaptive Quality aims for.", 20, 360, 5, () -> cfg().targetFps, v -> cfg().targetFps = v,
 				v -> Component.literal(v + " fps"), null)));
