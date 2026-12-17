@@ -44,6 +44,13 @@ public final class Arena {
 		return -1;
 	}
 
+	/** Reserve a lower home for the block at offset, or -1 if there is none. The caller copies, then frees the old block. */
+	public long lower(long offset, long bytes) {
+		long to = alloc(bytes);
+		if (to >= 0 && to > offset) { free(to, bytes); return -1; }
+		return to;
+	}
+
 	public void free(long offset, long bytes) {
 		long len = round(bytes);
 		used -= len;

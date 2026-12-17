@@ -358,6 +358,13 @@ public final class GpuBackend implements RenderBackend {
 	}
 
 	@Override
+	public boolean move(long from, long to, long bytes) {
+		if (arena == null) return false;
+		device.createCommandEncoder().copyToBuffer(arena.slice(from, bytes), arena.slice(to, bytes));
+		return true;
+	}
+
+	@Override
 	public void upload(long offset, ByteBuffer data) {
 		if (arena == null || data == null || !data.hasRemaining()) return;
 		device.createCommandEncoder().writeToBuffer(arena.slice(offset, data.remaining()), data.duplicate());

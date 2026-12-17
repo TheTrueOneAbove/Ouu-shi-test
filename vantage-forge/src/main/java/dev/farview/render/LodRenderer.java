@@ -177,6 +177,7 @@ public final class LodRenderer {
 
 		long t1 = System.nanoTime();
 		uploadMeshes(world, cfg);
+		compact();
 		long t2 = System.nanoTime();
 		buildCommands(world, camera, level, lodRadius);
 		long t3 = System.nanoTime();
@@ -605,6 +606,30 @@ public final class LodRenderer {
 			if (off >= 0) return off;
 		}
 		return -1;
+	}
+
+	/** Move high nodes down into free gaps, ~1 MB per frame, so neighbours merge into fewer draws and the arena stops growing. */
+	private long compactIdleUntil;
+
+	private void compact() {
+		if (arena.freeBlocks() <= 32 || System.currentTimeMillis() < compactIdleUntil) return;
+		// Highest first; a node too big for any lower gap is skipped, not a stop (first-fit leaves odd-sized gaps).
+		List<LodNode> byOff = new ArrayList<>(onGpu);
+		byOff.sort((x, y) -> Long.compare(y.gpuOffset, x.gpuOffset));
+		long budget = 1 << 20;
+		int tries = 256;
+		compactIdleUntil = System.currentTimeMillis() + 2000; // back off unless something moves
+		for (LodNode o : byOff) {
+			if (budget <= 0 || tries-- <= 0 || o.gpuOffset < 0) return;
+			if (o.gpuBytes <= 0) continue;
+			long to = arena.lower(o.gpuOffset, o.gpuBytes);
+			if (to < 0) continue;
+			if (!backend.move(o.gpuOffset, to, Arena.round(o.gpuBytes))) { arena.free(to, o.gpuBytes); return; }
+			arena.free(o.gpuOffset, o.gpuBytes);
+			o.gpuOffset = to; // no renderEpoch bump: buildCommands reads and sorts live offsets every frame
+			budget -= o.gpuBytes;
+			compactIdleUntil = 0;
+		}
 	}
 
 	private void freeGpu(LodNode n) {
