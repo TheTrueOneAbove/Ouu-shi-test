@@ -9,6 +9,8 @@ Vantage 0.3.1. **Not yet tested in-game.**
 - **LOD distance up to the world border.** The LOD Render Distance slider now goes to 4096 chunks; its top setting reads "World Border". LODs never go past the border (with "Limit to World Border" on). On a vanilla-size border they stop at 4096 chunks. `/vantage distance` takes 16-4096. Very far distances cost memory and generation time, especially on phones.
 - **LOD Fog option** (replaces "Extend Fog to LOD Edge"). On: distance fog over the far LODs, starting at **Fog Start** (default 80% of the LOD distance). Off: no distance fog. The game's fog is always moved to the LOD edge now, so it can no longer hide LODs. Shader packs draw their own fog.
 - All commands are `/vantage ...` (docs that still said `/farview` are fixed).
+- **Faster with shader packs.** The LOD shadow pass now draws only the LODs inside the pack's shadow area. It used to draw every LOD out to the full distance, which doubled the LOD draw calls with BSL, Bliss and similar packs.
+- **Less stutter while LODs load.** The LOD list is rebuilt at most every 100 ms for incoming data (moving and setting changes still update at once). The loaded-chunk scan only reruns when you cross a chunk or chunks load. The upload queue sorts faster.
 
 **New in 0.3.0: real trees, DH-style**
 - **LOD trees now stand exactly where the real world has them.** Vantage runs the game's own tree step (vanilla's seeds, tree features, survival and biome checks) on its generated ground, like Distant Horizons does. Unlike DH, it skips the rest of chunk generation. No more guessed forests on plains or in places with no trees. Modded tree features work too; any that fail are skipped.
