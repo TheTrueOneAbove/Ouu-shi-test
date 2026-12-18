@@ -2,11 +2,12 @@
 # Scripted in-game test of the Vantage (DH fork) Fabric build: ./tools/autotest.sh 26.3 [iris]
 # Boots the dev client on a virtual display with software GL, makes a fresh world, flies, takes
 # 4 screenshots, logs fps + DH F3 stats, quits; then prints errors from the log.
+# seedgen: also loads the Distant Horizons SeedGen addon (ARR, fetched from Modrinth, never committed).
 # iris: also loads Sodium + Iris + the Bliss shader pack from Modrinth.
 set -u
 MC=${1:-26.3}; shift || true
-IRIS=0
-for a in "$@"; do [ "$a" = iris ] && IRIS=1; done
+IRIS=0; SEEDGEN=0
+for a in "$@"; do [ "$a" = iris ] && IRIS=1; [ "$a" = seedgen ] && SEEDGEN=1; done
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/vantage-dh"
 export JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64
@@ -31,6 +32,10 @@ if [ $IRIS = 1 ]; then
 	B=$(fetch bliss-shader iris) || { echo "bliss not on Modrinth for $MC"; exit 1; }
 	cp "$S" "$I" $R/mods/; mkdir -p $R/shaderpacks; cp "$B" $R/shaderpacks/
 	printf 'enableShaders=true\nshaderPack=%s\n' "$(basename "$B")" > $R/config/iris.properties
+fi
+if [ $SEEDGEN = 1 ]; then
+	G=$(fetch distant-horizons-seedgen fabric) || { echo "seedgen not on Modrinth for $MC"; exit 1; }
+	cp "$G" $R/mods/
 fi
 
 # SDL's GLX path wants an sRGB visual Xvfb lacks; EGL works.
