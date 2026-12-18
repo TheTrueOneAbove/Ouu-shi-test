@@ -19,6 +19,7 @@
 
 package com.seibel.distanthorizons.core.dataObjects.transformers;
 
+import com.seibel.distanthorizons.coreapi.DependencyInjection.OverrideInjector;
 import com.seibel.distanthorizons.api.enums.config.EDhApiBlocksToAvoid;
 import com.seibel.distanthorizons.api.enums.rendering.EDhApiBlockMaterial;
 import com.seibel.distanthorizons.api.enums.worldGeneration.EDhApiWorldGenerationStep;
@@ -74,6 +75,18 @@ public class FullDataToRenderDataTransformer
 	//region
 	
 	@Nullable
+	/** Set by LodRenderSection around the 2-arg call below. */
+	public static final ThreadLocal<AbstractDhApiRenderDefinition> RENDER_DEF = new ThreadLocal<>();
+	public static final ThreadLocal<EDhDirection> ADJ_DIR = new ThreadLocal<>();
+	/** DH 3.3.3's signature, kept for addons; context comes from the thread locals above. */
+	public static ColumnRenderSource transformFullDataToRenderSource(@Nullable FullDataSourceV2 fullDataSource, @Nullable IClientLevelWrapper levelWrapper)
+	{
+		AbstractDhApiRenderDefinition def = RENDER_DEF.get();
+		// called outside LodRenderSection (e.g. by an addon): use the active definition
+		if (def == null) def = OverrideInjector.INSTANCE.get(AbstractDhApiRenderDefinition.class);
+		return transformFullDataToRenderSource(fullDataSource, levelWrapper, def, ADJ_DIR.get());
+	}
+	
 	public static ColumnRenderSource transformFullDataToRenderSource(
 			@Nullable FullDataSourceV2 fullDataSource, @Nullable IClientLevelWrapper levelWrapper, AbstractDhApiRenderDefinition renderDefinition,
 			@Nullable EDhDirection adjDirection)
