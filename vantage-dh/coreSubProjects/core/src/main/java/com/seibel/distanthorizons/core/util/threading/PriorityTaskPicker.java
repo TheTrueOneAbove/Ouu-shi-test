@@ -119,16 +119,23 @@ public class PriorityTaskPicker
 				// start tasks until we're running as many threads as acceptable by the config,
 				// or until this executor is empty,
 				// or until we should move on to the next executor
-				while (this.occupiedThreadsRef.get() < Config.Common.MultiThreading.numberOfThreads.get()
+				int maxThreads = Config.Common.MultiThreading.numberOfThreads.get();
+				// Vantage: Render Loader tasks block on the render thread's GPU upload; at low FPS (Iris) they held every slot and IO/world gen never ran
+				int executorMax = (executor.priority > Thread.NORM_PRIORITY && maxThreads > 1) ? maxThreads - 1 : maxThreads;
+				while (this.occupiedThreadsRef.get() < maxThreads
+						&& executor.runningTasksRef.get() < executorMax
 						&& (task = executor.taskQueue.poll()) != null)
 				{
 					try
 					{
-						executor.runTask(task);
+						executor.runningTasksRef.getAndIncrement(); // counted at dispatch so the per-executor cap can't race
 						this.occupiedThreadsRef.getAndIncrement();
+						executor.runTask(task);
 					}
 					catch (RejectedExecutionException e)
 					{
+						executor.runningTasksRef.getAndDecrement();
+						this.occupiedThreadsRef.getAndDecrement();
 						if (this.isShutDownRef.get())
 						{
 							// Clear this executor's tasks since we no longer expect anything to execute.
@@ -503,8 +510,6 @@ public class PriorityTaskPicker
 		@Override
 		public void run()
 		{
-			this.executor.runningTasksRef.getAndIncrement();
-			
 			long startTime = System.nanoTime();
 			try
 			{

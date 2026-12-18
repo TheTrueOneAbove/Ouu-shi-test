@@ -1133,7 +1133,7 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		// don't queue additional world gen requests if the render loader is busy
 		PriorityTaskPicker.Executor renderLoadExecutor = ThreadPoolUtil.getRenderLoadingExecutor();
 		if (renderLoadExecutor == null
-			|| renderLoadExecutor.getQueueSize() + this.waitingRenderLoadCount >= FullDataUpdatePropagatorV2.getMaxPropagateTaskCount() / 2)
+			|| renderLoadExecutor.getQueueSize() >= FullDataUpdatePropagatorV2.getMaxPropagateTaskCount() / 2) // Vantage: the waiting list (mostly nodes waiting on a parent) grows with radius and starved world gen forever
 		{
 			return false;
 		}

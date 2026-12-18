@@ -184,7 +184,7 @@ public class Config
 					public static ConfigUIComment qualityHeader = new ConfigUIComment.Builder().setParentConfigClass(Quality.class).build();
 					
 					public static ConfigEntry<Integer> lodChunkRenderDistanceRadius = new ConfigEntry.Builder<Integer>()
-						.setMinDefaultMax(32, 256, 4096) // shortcut: above 4096 DH's gen queue never starts (task enumeration scales with area), raise only after that is rewritten
+						.setMinDefaultMax(32, 256, 65536)
 						.comment("" +
 							"The radius of the mod's render distance. (measured in chunks)\n" +
 							"\n" +
