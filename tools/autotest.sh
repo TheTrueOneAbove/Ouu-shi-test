@@ -12,7 +12,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/vantage-dh"
 export JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64
 R=run/client
-rm -rf $R/logs/latest.log $R/saves/vantage-test* $R/screenshots $R/mods/*.jar $R/shaderpacks $R/config/iris.properties
+rm -rf $R/logs/latest.log $R/saves/vantage-test* $R/screenshots $R/mods/*.jar $R/shaderpacks $R/config/iris.properties $R/config/DistantHorizons.toml
 mkdir -p $R/mods $R/config; touch $R/options.txt
 pgrep -f "Xvfb :99" >/dev/null || (Xvfb :99 -screen 0 1280x720x24 >/dev/null 2>&1 &)
 sleep 1

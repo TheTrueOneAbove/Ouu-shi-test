@@ -23,7 +23,8 @@ package com.seibel.distanthorizons.api.enums.worldGeneration;
  * SURFACE_THEN_CHUNK <br>
  * SURFACE_ONLY <br>
  * DISABLED <br>
- * CHUNK_ONLY <br><br>
+ * CHUNK_ONLY <br>
+ * SEED_GEN <br><br>
  *
  * @author James Seibel
  * @version 2026-09-13
@@ -64,7 +65,14 @@ public enum EDhApiGeneratorPlan
 	/**
 	 * No distant terrain will be generated.
 	 */
-	DISABLED(false, false, false);
+	DISABLED(false, false, false),
+	
+	/**
+	 * Vantage: rough surface straight from the world seed (SeedGen style),
+	 * sampled more sparsely at far detail levels. Fastest option. <Br>
+	 * Appended last: network config is sent by ordinal.
+	 */
+	SEED_GEN(true, false, true);
 	
 	
 	/** if true then some sort of generation will happen */

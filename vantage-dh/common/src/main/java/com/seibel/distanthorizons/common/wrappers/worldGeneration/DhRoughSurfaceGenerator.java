@@ -190,7 +190,9 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 			// only generate heights for 1 in 4 columns (1 in 16 for far LODs, where a column already spans 8+ blocks)
 			// to significantly speed up the process
 			// the in-between columns will be averaged from the generated data.
-			int step = (detailLevel >= 3 && width >= 8) ? 4 : 2;
+			// SeedGen plan samples sparsely from detail 1, other surface plans from detail 3
+			int sparseFrom = com.seibel.distanthorizons.core.config.Config.Common.WorldGenerator.generatorPlan.get() == com.seibel.distanthorizons.api.enums.worldGeneration.EDhApiGeneratorPlan.SEED_GEN ? 1 : 3;
+			int step = (detailLevel >= sparseFrom && width >= 8) ? 4 : 2;
 			int minY = this.serverLevelWrapper.getMinHeight();
 			for (int x = 0; x < width; x+=step)
 			{

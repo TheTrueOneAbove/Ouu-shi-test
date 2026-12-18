@@ -43,6 +43,10 @@ public class SessionConfig implements INetworkObject
 			// Find a plan that both client and server accept; if nothing found, server overrides the client.
 			boolean surfaceGenEnabled = clientPlan.surfaceGenEnabled && serverPlan.surfaceGenEnabled;
 			boolean chunkGenEnabled = clientPlan.chunkGenEnabled && serverPlan.chunkGenEnabled;
+			if (clientPlan == EDhApiGeneratorPlan.SEED_GEN && surfaceGenEnabled && !chunkGenEnabled)
+			{
+				return EDhApiGeneratorPlan.SEED_GEN;
+			}
 			for (EDhApiGeneratorPlan plan : EDhApiGeneratorPlan.values())
 			{
 				if (plan.generationEnabled
@@ -187,7 +191,13 @@ public class SessionConfig implements INetworkObject
 	//===============//
 	
 	@Override
-	public void encode(ByteBuf outBuffer) { this.writeFixedLengthCollection(outBuffer, this.getValues().values()); }
+	public void encode(ByteBuf outBuffer)
+	{
+		// Vantage: SEED_GEN goes out as SURFACE_ONLY so stock DH peers never get an unknown ordinal
+		this.writeFixedLengthCollection(outBuffer, this.getValues().values().stream()
+			.map(v -> v == EDhApiGeneratorPlan.SEED_GEN ? EDhApiGeneratorPlan.SURFACE_ONLY : v)
+			.collect(Collectors.toList()));
+	}
 	
 	@Override
 	public void decode(ByteBuf inBuffer)
