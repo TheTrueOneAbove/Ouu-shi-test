@@ -1490,6 +1490,12 @@ public class Config
 		{
 			public static ConfigUIComment worldGeneratorHeader = new ConfigUIComment.Builder().setParentConfigClass(WorldGenerator.class).build();
 			
+			public static ConfigEntry<Boolean> vantageSeedGenMigrated = new ConfigEntry.Builder<Boolean>()
+				.set(false)
+				.setAppearance(EConfigEntryAppearance.ONLY_IN_FILE)
+				.comment("Internal: set once the old surface plans were moved to SEED_GEN.")
+				.build();
+			
 			public static ConfigEntry<EDhApiGeneratorPlan> generatorPlan = new ConfigEntry.Builder<EDhApiGeneratorPlan>()
 				.setChatCommandName("generation.plan")
 				.set(EDhApiGeneratorPlan.SEED_GEN) // Vantage: seed-noise only, no full chunk gen (much less CPU)
