@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Scripted in-game test of the Vantage (DH fork) Fabric build: ./tools/autotest.sh 26.3 [iris] [phone]
+# Scripted in-game test of the Vantage (DH fork) Fabric build: ./tools/autotest.sh 26.3 [iris]
 # Boots the dev client on a virtual display with software GL, makes a fresh world, flies, takes
 # 4 screenshots, logs fps + DH F3 stats, quits; then prints errors from the log.
-# iris: also loads Sodium + Iris + the Bliss shader pack from Modrinth. phone: forces the phone defaults.
+# iris: also loads Sodium + Iris + the Bliss shader pack from Modrinth.
 set -u
 MC=${1:-26.3}; shift || true
-IRIS=0; PHONE=false
-for a in "$@"; do [ "$a" = iris ] && IRIS=1; [ "$a" = phone ] && PHONE=true; done
+IRIS=0
+for a in "$@"; do [ "$a" = iris ] && IRIS=1; done
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/vantage-dh"
 export JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64
@@ -34,7 +34,7 @@ if [ $IRIS = 1 ]; then
 fi
 
 # SDL's GLX path wants an sRGB visual Xvfb lacks; EGL works.
-DISPLAY=:99 SDL_VIDEO_FORCE_EGL=1 timeout 900 ./gradlew fabric:runClient -PmcVer="$MC.0" -Pautotest=true -Pphone=$PHONE --no-daemon -q >$R/autotest-gradle.log 2>&1
+DISPLAY=:99 SDL_VIDEO_FORCE_EGL=1 timeout 900 ./gradlew fabric:runClient -PmcVer="$MC.0" -Pautotest=true --no-daemon -q >$R/autotest-gradle.log 2>&1
 echo "exit $?"
 L=$R/logs/latest.log
 grep -E "VANTAGE-AUTOTEST" "$L"

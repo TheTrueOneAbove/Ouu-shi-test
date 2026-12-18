@@ -41,7 +41,7 @@ public class ThreadPresetConfigEventHandler extends AbstractPresetConfigEventHan
 	private static final DhLogger LOGGER = new DhLoggerBuilder().build();
 	
 	
-	public static int getDefaultThreadCount() { return getThreadCountByPercent(com.seibel.distanthorizons.core.config.VantagePhone.IS_PHONE ? 0.25 : 0.5); } // Vantage: phones throttle, keep workers low
+	public static int getDefaultThreadCount() { return getThreadCountByPercent(0.5); }
 	private final ConfigPresetOptions<EDhApiThreadPreset, Integer> threadCount = new ConfigPresetOptions<>(Config.Common.MultiThreading.numberOfThreads,
 			new HashMap<EDhApiThreadPreset, Integer>()
 			{{

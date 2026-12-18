@@ -131,7 +131,7 @@ public class Config
 				
 				
 				public static ConfigEntry<Boolean> enableSsao = new ConfigEntry.Builder<Boolean>()
-					.set(VantagePhone.pick(false, true))
+					.set(true)
 					.comment("Enable Screen Space Ambient Occlusion")
 					.build();
 				public static ConfigEntry<Boolean> enableAntiAliasing = new ConfigEntry.Builder<Boolean>()
@@ -184,7 +184,7 @@ public class Config
 					public static ConfigUIComment qualityHeader = new ConfigUIComment.Builder().setParentConfigClass(Quality.class).build();
 					
 					public static ConfigEntry<Integer> lodChunkRenderDistanceRadius = new ConfigEntry.Builder<Integer>()
-						.setMinDefaultMax(32, VantagePhone.pick(128, 256), 4096)
+						.setMinDefaultMax(32, 256, 4096) // shortcut: above 4096 DH's gen queue never starts (task enumeration scales with area), raise only after that is rewritten
 						.comment("" +
 							"The radius of the mod's render distance. (measured in chunks)\n" +
 							"\n" +
@@ -197,7 +197,7 @@ public class Config
 					public static ConfigUISpacer qualityDropoffSpacer = new ConfigUISpacer.Builder().build();
 					
 					public static ConfigEntry<EDhApiHorizontalQuality> horizontalQuality = new ConfigEntry.Builder<EDhApiHorizontalQuality>()
-						.set(VantagePhone.pick(EDhApiHorizontalQuality.LOW, EDhApiHorizontalQuality.MEDIUM))
+						.set(EDhApiHorizontalQuality.MEDIUM)
 						.comment(""
 							+ "This indicates how far apart drops in LOD quality are. \n"
 							+ "\n"
@@ -224,7 +224,7 @@ public class Config
 						.build();
 					
 					public static ConfigEntry<EDhApiVerticalQuality> verticalQuality = new ConfigEntry.Builder<EDhApiVerticalQuality>()
-						.set(VantagePhone.pick(EDhApiVerticalQuality.LOW, EDhApiVerticalQuality.MEDIUM))
+						.set(EDhApiVerticalQuality.MEDIUM)
 						.comment(""
 							+ "This indicates how well LODs will represent \n"
 							+ "overhangs, caves, floating islands, etc. \n"
@@ -277,7 +277,7 @@ public class Config
 					public static ConfigUISpacer qualitySpacer = new ConfigUISpacer.Builder().build();
 					
 					public static ConfigEntry<EDhApiTransparency> transparency = new ConfigEntry.Builder<EDhApiTransparency>()
-						.set(VantagePhone.pick(EDhApiTransparency.DISABLED, EDhApiTransparency.COMPLETE))
+						.set(EDhApiTransparency.COMPLETE)
 						.comment(""
 							+ "How should LOD transparency be handled. \n"
 							+ "\n"
@@ -635,7 +635,7 @@ public class Config
 					public static ConfigUIComment noiseTextureHeader = new ConfigUIComment.Builder().setParentConfigClass(NoiseTexture.class).build();
 					
 					public static ConfigEntry<Boolean> enableNoiseTexture = new ConfigEntry.Builder<Boolean>()
-						.set(VantagePhone.pick(false, true))
+						.set(true)
 						.comment(""
 							+ "Should a noise texture be applied to LODs? \n"
 							+ "\n"
@@ -1492,7 +1492,7 @@ public class Config
 			
 			public static ConfigEntry<EDhApiGeneratorPlan> generatorPlan = new ConfigEntry.Builder<EDhApiGeneratorPlan>()
 				.setChatCommandName("generation.plan")
-				.set(EDhApiGeneratorPlan.SURFACE_THEN_CHUNKS)
+				.set(EDhApiGeneratorPlan.SURFACE_ONLY) // Vantage: seed-noise only, no full chunk gen (much less CPU)
 				.addListener(WorldGenPlanConfigEventHandler.INSTANCE)
 				.setShowEnumOptionFunc(WorldGenPlanConfigEventHandler.INSTANCE)
 				.comment(""

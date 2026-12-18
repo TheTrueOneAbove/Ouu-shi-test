@@ -20,6 +20,7 @@ final class VantageAutoTest
 	static final boolean ON = Boolean.getBoolean("vantage.autotest");
 	private static final DhLogger LOG = new DhLoggerBuilder().build(); // slf4j is relocated in the shadow jar
 	private static int stage, ticks;
+	private static final String BORDER = System.getenv("VANTAGE_BORDER"); // e.g. 2000 to check LODs stop at the border
 	private static long t0;
 	
 	static void tick(Minecraft mc)
@@ -64,7 +65,7 @@ final class VantageAutoTest
 		double s = (System.nanoTime() - t0) / 1e9;
 		mc.player.getAbilities().flying = true;
 		// each stage runs once when its time is reached
-		if (stage == 3 && s > 2) { cmd(mc, "tp @s ~ 160 ~ 0 10"); stage++; }
+		if (stage == 3 && s > 2) { cmd(mc, "tp @s ~ 160 ~ 0 10"); if (BORDER != null) cmd(mc, "worldborder set " + BORDER); stage++; }
 		else if (stage == 4 && s > 60) { shot(mc, "1 horizon"); mc.player.setYRot(180); stage++; }
 		else if (stage == 5 && s > 66) { shot(mc, "2 behind"); mc.player.setXRot(50); stage++; }
 		else if (stage == 6 && s > 72) { shot(mc, "3 down"); stats(); cmd(mc, "tp @s ~3000 160 ~ 0 10"); stage++; }
