@@ -37,6 +37,14 @@ final class VantageAutoTest
 		Screen screen = mc.screen;
 		#endif
 		if (++ticks % 200 == 0) LOG.info("VANTAGE-AUTOTEST tick " + ticks + " stage " + stage + " screen " + (screen == null ? "none" : screen.getClass().getSimpleName()) + " fps " + mc.getFps());
+		// -Dvantage.menushot: open the World Generator config page, screenshot it, quit
+		if (Boolean.getBoolean("vantage.menushot"))
+		{
+			if (stage == 0 && screen instanceof TitleScreen) { stage = 100; com.seibel.distanthorizons.common.wrappers.gui.DhScreenUtil.setScreen(com.seibel.distanthorizons.common.wrappers.gui.classicConfig.ClassicConfigGUI.getScreen(screen, "common.worldGenerator")); ticks = 0; }
+			else if (stage == 100 && ticks > 60) { shot(mc, "menu"); stage++; }
+			else if (stage == 101 && ticks > 80) { LOG.info("VANTAGE-AUTOTEST done"); mc.stop(); stage++; }
+			return;
+		}
 		if (stage == 0 && screen instanceof TitleScreen)
 		{
 			stage = 1;
