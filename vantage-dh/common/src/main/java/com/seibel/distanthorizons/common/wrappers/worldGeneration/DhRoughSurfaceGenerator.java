@@ -144,7 +144,18 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 	{
 		ArrayList<DhApiTerrainDataPoint> apiDataPoints = new ArrayList<>();
 		int width = pooledFullDataSource.getWidthInDataColumns();
-		
+
+		// Vantage: LODs stop at the world border, sections fully outside it stay empty
+		net.minecraft.world.level.border.WorldBorder border = this.genParams.serverLevel.getWorldBorder();
+		int secMinX = chunkPosMinX * 16, secMinZ = chunkPosMinZ * 16;
+		long secWidth = (long) width << detailLevel;
+		if (secMinX >= border.getMaxX() || secMinX + secWidth <= border.getMinX()
+			|| secMinZ >= border.getMaxZ() || secMinZ + secWidth <= border.getMinZ())
+		{
+			resultConsumer.accept(pooledFullDataSource);
+			return;
+		}
+
 		this.genParams.cachedDensity.createThreadLocal();
 
 		try(PhantomArrayListCheckout checkout = ARRAY_LIST_POOL.checkoutLongArrays(3))
@@ -175,15 +186,19 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 			// only generate heights for 1 in 4 columns
 			// to significantly speed up the process
 			// the in-between columns will be averaged from the generated data.
+			int minY = this.serverLevelWrapper.getMinHeight();
 			for (int x = 0; x < width; x+=2)
 			{
+				// Vantage: seedgen trick, start each march near the neighbouring column's surface instead of the world top
+				int hint = (x == 0) ? Integer.MIN_VALUE : (int) heightmap.getLong(x - 2) + minY;
 				for (int z = 0; z < width; z+=2)
 				{
 					// convert to block pos
 					int blockX = chunkPosMinX * 16 + (x * BitShiftUtil.powerOfTwo(detailLevel));
 					int blockZ = chunkPosMinZ * 16 + (z * BitShiftUtil.powerOfTwo(detailLevel));
-					
-					int maxHeight = findSurfaceHeight(this.genParams, this.serverLevelWrapper, blockX, blockZ);
+
+					int maxHeight = findSurfaceHeight(this.genParams, this.serverLevelWrapper, blockX, blockZ, hint);
+					hint = maxHeight;
 					maxHeight -= this.serverLevelWrapper.getMinHeight(); // convert to level relative position
 					
 					heightmap.set(x + width * z, maxHeight);
@@ -758,6 +773,113 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 	// noise surface logic //
 	//=====================//
 	//region
+	
+	private static final boolean HINT_CHECK = Boolean.getBoolean("vantage.hintcheck");
+	private static final java.util.concurrent.atomic.AtomicLong HINT_CHECKED = new java.util.concurrent.atomic.AtomicLong();
+	private static final java.util.concurrent.atomic.AtomicLong HINT_WRONG = new java.util.concurrent.atomic.AtomicLong();
+	private static final java.util.concurrent.atomic.AtomicLong HINT_NS = new java.util.concurrent.atomic.AtomicLong();
+	private static final java.util.concurrent.atomic.AtomicLong FULL_NS = new java.util.concurrent.atomic.AtomicLong();
+	
+	/** Vantage: like the marching search, but starts near {@code hintY} (a neighbour's surface) when that is safe. */
+	private static int findSurfaceHeight(GenParams genParams, ILevelWrapper levelWrapper, int blockX, int blockZ, int hintY)
+	{
+		if (genParams.isSuperFlatWorld || hintY == Integer.MIN_VALUE)
+		{
+			return findSurfaceHeight(genParams, levelWrapper, blockX, blockZ);
+		}
+		
+		long t0 = HINT_CHECK ? System.nanoTime() : 0;
+		int found = findSurfaceHeightHinted(genParams, levelWrapper, blockX, blockZ, hintY);
+		if (HINT_CHECK)
+		{
+			long t1 = System.nanoTime();
+			int full = findSurfaceHeightMarching(genParams, levelWrapper, blockX, blockZ);
+			HINT_NS.addAndGet(t1 - t0);
+			FULL_NS.addAndGet(System.nanoTime() - t1);
+			long checked = HINT_CHECKED.incrementAndGet();
+			if (found != full && HINT_WRONG.incrementAndGet() <= 20)
+			{
+				LOGGER.info("Vantage hintcheck diff at " + blockX + "," + blockZ + " hint " + hintY + " hinted " + found + " full " + full);
+			}
+			if (checked % 20000 == 0)
+			{
+				LOGGER.info("Vantage hintcheck: " + HINT_WRONG.get() + " wrong of " + checked + ", hinted " + HINT_NS.get() / checked + "ns vs full " + FULL_NS.get() / checked + "ns per column");
+			}
+		}
+		return found;
+	}
+	
+	/** how far above the found surface we confirm air, so overhangs are not missed */
+	private static final int HINT_CONFIRM_RANGE = 64;
+	
+	/**
+	 * Samples on the same y grid as {@link #findSurfaceHeightMarching}, starting near the hint instead of the world top.
+	 * Gives the same height unless terrain floats more than {@link #HINT_CONFIRM_RANGE} blocks above the found surface.
+	 */
+	private static int findSurfaceHeightHinted(GenParams genParams, ILevelWrapper levelWrapper, int blockX, int blockZ, int hintY)
+	{
+		int top = levelWrapper.getMaxHeight();
+		int bottom = levelWrapper.getMinHeight();
+		if (hintY >= top - MARCH_STEP || hintY < bottom)
+		{
+			return findSurfaceHeightMarching(genParams, levelWrapper, blockX, blockZ);
+		}
+		
+		// lowest point of the marching grid (top - n*MARCH_STEP) that is above the hint
+		int y = top - MARCH_STEP * ((top - hintY - 1) / MARCH_STEP);
+		
+		if (isNoiseSolidAtBlockPos(genParams, blockX, y, blockZ))
+		{
+			// surface is higher than the hint, march up the grid until air
+			while (true)
+			{
+				if (y + MARCH_STEP > top - MARCH_STEP)
+				{
+					return findSurfaceHeightMarching(genParams, levelWrapper, blockX, blockZ);
+				}
+				if (!isNoiseSolidAtBlockPos(genParams, blockX, y + MARCH_STEP, blockZ))
+				{
+					break;
+				}
+				y += MARCH_STEP;
+			}
+			int airY = y + MARCH_STEP;
+			if (!isAirAbove(genParams, blockX, blockZ, airY, top))
+			{
+				return findSurfaceHeightMarching(genParams, levelWrapper, blockX, blockZ);
+			}
+			return binaryFindSurfaceHeight(genParams, blockX, blockZ, airY, y) + 1;
+		}
+		
+		if (!isAirAbove(genParams, blockX, blockZ, y, top))
+		{
+			return findSurfaceHeightMarching(genParams, levelWrapper, blockX, blockZ);
+		}
+		
+		int prevY = y;
+		for (y -= MARCH_STEP; y >= bottom; y -= MARCH_STEP)
+		{
+			if (isNoiseSolidAtBlockPos(genParams, blockX, y, blockZ))
+			{
+				return binaryFindSurfaceHeight(genParams, blockX, blockZ, prevY, y) + 1;
+			}
+			prevY = y;
+		}
+		return bottom;
+	}
+	
+	/** @return true if the marching grid points in (airY, airY + HINT_CONFIRM_RANGE] below the world top are all air */
+	private static boolean isAirAbove(GenParams genParams, int blockX, int blockZ, int airY, int top)
+	{
+		for (int y = airY + MARCH_STEP; y <= airY + HINT_CONFIRM_RANGE && y <= top - MARCH_STEP; y += MARCH_STEP)
+		{
+			if (isNoiseSolidAtBlockPos(genParams, blockX, y, blockZ))
+			{
+				return false;
+			}
+		}
+		return true;
+	}
 	
 	private static int findSurfaceHeight(GenParams genParams, ILevelWrapper levelWrapper, int blockX, int blockZ)
 	{
