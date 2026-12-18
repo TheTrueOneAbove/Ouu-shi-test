@@ -135,6 +135,16 @@ public class DependencySetup implements IDependencySetup
 		{
 			IVersionConstants versionConstants = SingletonInjector.INSTANCE.get(IVersionConstants.class);
 			renderingApiEnum = versionConstants.getDefaultRenderingEngine();
+
+			// Vantage: prefer DH's GL engine whenever MC itself is on OpenGL; MobileGlues' DH fixes and
+			// Iris target that path, and starting on Blaze means a crash-prone Blaze->GL swap when shaders turn on.
+			IMinecraftRenderWrapper mcRender = SingletonInjector.INSTANCE.get(IMinecraftRenderWrapper.class);
+			if (mcRender != null
+				&& mcRender.getMcRenderingApi() != EDhApiRenderingApi.VULKAN
+				&& versionConstants.getOpenGlRenderingEngineSupported())
+			{
+				renderingApiEnum = EDhApiRenderingEngine.OPEN_GL;
+			}
 		}
 		
 		LOGGER.info("Setting DH Rendering Engine to: ["+renderingApiEnum+"]...");
