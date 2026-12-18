@@ -99,6 +99,8 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 	private final IBlockStateWrapper snowBlock;
 	
 	private final GenParams genParams;
+	/** Vantage: leaf/log wrappers by name, resolved lazily so missing blocks (pale oak on 1.20.1) fall back to oak */
+	private final ConcurrentHashMap<String, IBlockStateWrapper> treeBlockByName = new ConcurrentHashMap<>();
 	
 	/** 
 	 * I'd be nice to have this static so we could re-use data across worlds.
@@ -157,6 +159,7 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 		}
 
 		this.genParams.cachedDensity.createThreadLocal();
+		long seed = this.genParams.serverLevel.getSeed();
 
 		try(PhantomArrayListCheckout checkout = ARRAY_LIST_POOL.checkoutLongArrays(3))
 		{
@@ -278,7 +281,7 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 						waterHeight, surfaceHeight, 
 						isColdBiome, surfaceBlock, biomeWrapper, 
 						this.genParams.relativeMaxHeight, 
-						x, z);
+						x, z, blockX, blockZ, detailLevel, seed);
 				}
 			}
 		}
@@ -297,7 +300,7 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 		boolean isColdBiome, 
 		IBlockStateWrapper surfaceBlock, IBiomeWrapper biomeWrapper, 
 		int relativeMaxHeight, 
-		int x, int z)
+		int x, int z, int blockX, int blockZ, byte detailLevel, long seed)
 	{
 		// clear the pooled array before we start populating it
 		apiDataPoints.clear();
@@ -365,6 +368,12 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 			surfaceHeight = waterHeight;
 		}
 		
+		
+		// Vantage: seed-based tree approximation (seedgen style), only on dry land
+		if (waterHeight == NO_WATER_HEIGHT && surfaceHeight != 0)
+		{
+			surfaceHeight = this.addTree(apiDataPoints, biomeWrapper, surfaceHeight, relativeMaxHeight, blockX, blockZ, detailLevel, seed);
+		}
 		
 		// air to world height
 		apiDataPoints.add(DhApiTerrainDataPoint.create((byte) 0, 0, LodUtil.MAX_MC_LIGHT, surfaceHeight, relativeMaxHeight,
@@ -719,6 +728,117 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 	
 	
 	
+	//=======//
+	// trees //
+	//=======//
+	//region
+	
+	private static final int TREE_CELL = 8; // one possible tree per 8x8 blocks, like a dense vanilla forest
+	
+	/** fraction of tree cells holding a tree, matched on the biome id; first hit wins, so specific names go first */
+	private static final String[] TREE_BIOMES = {"dark_forest", "pale_garden", "sparse_jungle", "bamboo_jungle", "jungle", "mangrove", "old_growth",
+		"flower_forest", "birch_forest", "windswept_forest", "forest", "snowy_taiga", "taiga", "grove", "cherry", "swamp", "wooded_badlands",
+		"windswept_savanna", "savanna", "meadow", "windswept_hills", "plains"};
+	private static final double[] TREE_DENSITIES = {0.9, 0.85, 0.3, 0.6, 0.8, 0.6, 0.7,
+		0.35, 0.6, 0.45, 0.6, 0.45, 0.55, 0.35, 0.35, 0.35, 0.15,
+		0.08, 0.12, 0.03, 0.06, 0.02};
+	
+	private static double treeDensity(String biomeId)
+	{
+		for (int i = 0; i < TREE_BIOMES.length; i++)
+		{
+			if (biomeId.contains(TREE_BIOMES[i])) return TREE_DENSITIES[i];
+		}
+		return 0;
+	}
+	
+	private static String leafType(String biomeId)
+	{
+		if (biomeId.contains("birch")) return "birch";
+		if (biomeId.contains("dark_forest")) return "dark_oak";
+		if (biomeId.contains("pale_garden")) return "pale_oak";
+		if (biomeId.contains("jungle")) return "jungle";
+		if (biomeId.contains("mangrove")) return "mangrove";
+		if (biomeId.contains("cherry")) return "cherry";
+		if (biomeId.contains("savanna")) return "acacia";
+		if (biomeId.contains("taiga") || biomeId.contains("grove") || biomeId.contains("windswept_forest")) return "spruce";
+		return "oak";
+	}
+	
+	private IBlockStateWrapper treeBlock(String name)
+	{
+		return this.treeBlockByName.computeIfAbsent(name, n ->
+		{
+			IBlockStateWrapper b = BlockStateWrapper.deserializeOrDefault("minecraft:" + n, this.serverLevelWrapper);
+			return (b == null || b.isAir()) ? BlockStateWrapper.deserializeOrDefault(n.endsWith("_log") ? "minecraft:oak_log" : "minecraft:oak_leaves", this.serverLevelWrapper) : b;
+		});
+	}
+	
+	/** deterministic 64 bit hash of a position and the world seed (splitmix64 finaliser) */
+	static long treeHash(long x, long z, long seed)
+	{
+		long h = seed ^ (x * 0x9E3779B97F4A7C15L) ^ (z * 0xC2B2AE3D27D4EB4FL);
+		h = (h ^ (h >>> 30)) * 0xBF58476D1CE4E5B9L;
+		h = (h ^ (h >>> 27)) * 0x94D049BB133111EBL;
+		return h ^ (h >>> 31);
+	}
+	
+	/** @return the new top of the column (the tree top, or the unchanged surface when there is no tree) */
+	private int addTree(ArrayList<DhApiTerrainDataPoint> points, IBiomeWrapper biome, int surface, int maxHeight,
+			int blockX, int blockZ, byte detailLevel, long seed)
+	{
+		String id = biome.getSerialString();
+		if (id == null) return surface;
+		double density = treeDensity(id);
+		if (density <= 0) return surface;
+		
+		String type = leafType(id);
+		int width = 1 << detailLevel;
+		int bottom, top;
+		boolean trunk = false;
+		if (width <= TREE_CELL)
+		{
+			// near: one tree per cell at a hashed spot, canopy radius 2-3, total height 5-8
+			int cellX = Math.floorDiv(blockX, TREE_CELL), cellZ = Math.floorDiv(blockZ, TREE_CELL);
+			long h = treeHash(cellX, cellZ, seed);
+			if ((h >>> 11) * 0x1.0p-53 >= density) return surface;
+			int treeX = cellX * TREE_CELL + 3 + (int) ((h >>> 3) & 1);
+			int treeZ = cellZ * TREE_CELL + 3 + (int) ((h >>> 4) & 1);
+			int radius = 2 + (int) ((h >>> 5) & 1);
+			int height = 5 + (int) ((h >>> 6) & 3);
+			// nearest point of this column to the trunk
+			int dx = Math.max(Math.max(blockX - treeX, treeX - (blockX + width - 1)), 0);
+			int dz = Math.max(Math.max(blockZ - treeZ, treeZ - (blockZ + width - 1)), 0);
+			if (dx * dx + dz * dz > radius * radius) return surface;
+			trunk = (dx == 0 && dz == 0);
+			top = surface + height;
+			bottom = trunk ? top - radius - 1 : top - radius - 2;
+		}
+		else
+		{
+			// far: a column is wider than a tree, so treat the hash as canopy cover over the whole column
+			long h = treeHash(blockX, blockZ, seed);
+			if ((h >>> 11) * 0x1.0p-53 >= density) return surface;
+			bottom = surface;
+			top = surface + 5 + (int) ((h >>> 5) & 3);
+		}
+		top = Math.min(top, maxHeight);
+		bottom = Math.max(Math.min(bottom, top), surface);
+		if (top <= surface) return surface;
+		
+		if (bottom > surface)
+		{
+			IBlockStateWrapper below = trunk ? this.treeBlock(type + "_log") : BlockStateWrapper.AIR;
+			points.add(DhApiTerrainDataPoint.create((byte) 0, 0, LodUtil.MAX_MC_LIGHT, surface, bottom, below, biome));
+		}
+		points.add(DhApiTerrainDataPoint.create((byte) 0, 0, LodUtil.MAX_MC_LIGHT, bottom, top, this.treeBlock(type + "_leaves"), biome));
+		return top;
+	}
+	
+	//endregion
+	
+	
+	
 	//=============//
 	// biome logic //
 	//=============//
@@ -810,7 +930,7 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 	}
 	
 	/** how far above the found surface we confirm air, so overhangs are not missed */
-	private static final int HINT_CONFIRM_RANGE = 64;
+	private static final int HINT_CONFIRM_RANGE = 128; // 64 missed floating terrain over ravines (hint -8, real surface 79)
 	
 	/**
 	 * Samples on the same y grid as {@link #findSurfaceHeightMarching}, starting near the hint instead of the world top.
