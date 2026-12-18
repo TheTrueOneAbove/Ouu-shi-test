@@ -188,7 +188,7 @@ public class ThreadPoolUtil
 		
 		// Vantage: surface-only gen is pure noise off the server thread, so a lagging server (low FPS, Iris) must not pause it
 		if (Config.Common.WorldGenerator.limitIfServerUnhealthy.get()
-			&& Config.Common.WorldGenerator.generatorPlan.get() != com.seibel.distanthorizons.api.enums.worldGeneration.EDhApiGeneratorPlan.SURFACE_ONLY
+			&& Config.Common.WorldGenerator.generatorPlan.get().chunkGenEnabled
 			&& !MC_SHARED.isServerThreadHealthy())
 		{
 			return false;

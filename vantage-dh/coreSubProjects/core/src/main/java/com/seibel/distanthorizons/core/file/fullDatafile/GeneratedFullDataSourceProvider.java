@@ -348,7 +348,7 @@ public class GeneratedFullDataSourceProvider extends FullDataSourceProviderV2 im
 	private EDhApiWorldGenerationStep getRequiredWorldGenStep(long pos)
 	{
 		EDhApiGeneratorPlan genPlan = this.getGeneratorPlan();
-		if (genPlan == EDhApiGeneratorPlan.SURFACE_ONLY)
+		if (genPlan.surfaceGenEnabled && !genPlan.chunkGenEnabled)
 		{
 			return EDhApiWorldGenerationStep.SURFACE;
 		}

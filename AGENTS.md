@@ -20,6 +20,7 @@ Two agents share this repo: Claude (Claude Code) and Gemini (Antigravity). This 
 ## Autotest (before every release)
 - `./tools/autotest.sh 26.3 [iris] [seedgen]` and the same for 26.2 (Linux, Xvfb + Mesa). `iris` adds Sodium, Iris and Bliss from Modrinth. `VANTAGE_BORDER=2000` sets a world border. Autotest turns on `-Dvantage.hintcheck`, which checks the fast seed-noise height search against the slow one; `grep hintcheck` in the log must say 0 wrong. It makes a world, flies, teleports 3000 blocks, takes 4 screenshots in `vantage-dh/run/client/screenshots/`, and quits. Look at every screenshot and check the errors it lists.
 - `seedgen` arg adds the Distant Horizons SeedGen addon (ARR, never commit its jar). It mixes into DH internals: keep `WorldGeneratorInjector.worldGeneratorByLevelWrapper` a `HashMap`, and after DH changes check its "leaving out" and "Mixin apply" log lines.
+- Generator plan `SEED_GEN` (menu "SeedGen (fastest)", default) is Vantage's own seed-noise surface gen, sampled sparsely from detail 1. It is appended last in `EDhApiGeneratorPlan` (network sends ordinals) and goes out to servers as `SURFACE_ONLY`. Never reorder that enum; test plan logic by flags, not `== SURFACE_ONLY`.
 - Forge has no autotest yet. Software GL only: no phone or MobileGlues, and FPS numbers are relative only.
 
 ## Rules

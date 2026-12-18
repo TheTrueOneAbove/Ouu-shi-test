@@ -1492,7 +1492,7 @@ public class Config
 			
 			public static ConfigEntry<EDhApiGeneratorPlan> generatorPlan = new ConfigEntry.Builder<EDhApiGeneratorPlan>()
 				.setChatCommandName("generation.plan")
-				.set(EDhApiGeneratorPlan.SURFACE_ONLY) // Vantage: seed-noise only, no full chunk gen (much less CPU)
+				.set(EDhApiGeneratorPlan.SEED_GEN) // Vantage: seed-noise only, no full chunk gen (much less CPU)
 				.addListener(WorldGenPlanConfigEventHandler.INSTANCE)
 				.setShowEnumOptionFunc(WorldGenPlanConfigEventHandler.INSTANCE)
 				.comment(""
@@ -1526,6 +1526,10 @@ public class Config
 					+ "\n"
 					+ EDhApiGeneratorPlan.DISABLED + " \n"
 					+ "No distant terrain will be generated. \n"
+					+ "\n"
+					+ EDhApiGeneratorPlan.SEED_GEN + " \n"
+					+ "SeedGen-style: terrain straight from the world seed, \n"
+					+ "sampled more sparsely far away. Fastest. \n"
 					+ "\n"
 					+ "")
 				.build();
