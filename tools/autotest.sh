@@ -39,7 +39,7 @@ if [ $SEEDGEN = 1 ]; then
 fi
 
 # SDL's GLX path wants an sRGB visual Xvfb lacks; EGL works.
-DISPLAY=:99 SDL_VIDEO_FORCE_EGL=1 timeout 900 ./gradlew fabric:runClient -PmcVer="$MC.0" -Pautotest=true --no-daemon -q >$R/autotest-gradle.log 2>&1
+DISPLAY=:99 SDL_VIDEO_FORCE_EGL=1 timeout 900 ./gradlew fabric:runClient -PmcVer="$MC.0" -Pautotest=true -Pmenushot=${VANTAGE_MENUSHOT:-false} --no-daemon -q >$R/autotest-gradle.log 2>&1
 echo "exit $?"
 L=$R/logs/latest.log
 grep -E "VANTAGE-AUTOTEST" "$L"

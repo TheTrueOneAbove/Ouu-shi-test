@@ -670,6 +670,7 @@ if (isNotCommonProject) {
                     "-Dminecraft.api.services.host=https://nope.invalid",
                     "-Dvantage.autotest=${project.findProperty('autotest') ?: 'false'}",
                     "-Dvantage.hintcheck=${project.findProperty('autotest') ?: 'false'}",
+                    "-Dvantage.menushot=${project.findProperty('menushot') ?: 'false'}",
                 )
                 runTask.args(
                     // use a consistent username for easier debugging in a given world (vs randomly teleporting to a new user each time the game boots)
