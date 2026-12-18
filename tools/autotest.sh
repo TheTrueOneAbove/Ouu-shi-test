@@ -14,6 +14,8 @@ export JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64
 R=run/client
 rm -rf $R/logs/latest.log $R/saves/vantage-test* $R/screenshots $R/mods/*.jar $R/shaderpacks $R/config/iris.properties $R/config/DistantHorizons.toml
 mkdir -p $R/mods $R/config; touch $R/options.txt
+# VANTAGE_TOML=<file>: start from this DH config instead of defaults (A/B of render settings)
+[ -n "${VANTAGE_TOML:-}" ] && cp "$VANTAGE_TOML" $R/config/DistantHorizons.toml
 pgrep -f "Xvfb :99" >/dev/null || (Xvfb :99 -screen 0 1280x720x24 >/dev/null 2>&1 &)
 sleep 1
 # Skip the first-launch accessibility screen and the menu blur (slow on software GL).

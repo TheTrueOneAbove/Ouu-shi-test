@@ -249,7 +249,7 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 	{
 		// one definition for the whole build
 		AbstractDhApiRenderDefinition renderDefinition = OverrideInjector.INSTANCE.get(AbstractDhApiRenderDefinition.class);
-		try (ColumnRenderSource thisRenderSource = this.getRenderSourceForPos(this.pos, null, renderDefinition))
+		try (ColumnRenderSource thisRenderSource = this.getRenderSourceWithDef(this.pos, null, renderDefinition))
 		{
 			if (thisRenderSource == null)
 			{
@@ -263,10 +263,10 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 			
 			
 			// get the adjacent positions
-			try (ColumnRenderSource northRenderSource = this.getRenderSourceForPos(this.pos, EDhDirection.NORTH, renderDefinition);
-				ColumnRenderSource southRenderSource = this.getRenderSourceForPos(this.pos, EDhDirection.SOUTH, renderDefinition);
-				ColumnRenderSource eastRenderSource = this.getRenderSourceForPos(this.pos, EDhDirection.EAST, renderDefinition);
-				ColumnRenderSource westRenderSource = this.getRenderSourceForPos(this.pos, EDhDirection.WEST, renderDefinition);
+			try (ColumnRenderSource northRenderSource = this.getRenderSourceWithDef(this.pos, EDhDirection.NORTH, renderDefinition);
+				ColumnRenderSource southRenderSource = this.getRenderSourceWithDef(this.pos, EDhDirection.SOUTH, renderDefinition);
+				ColumnRenderSource eastRenderSource = this.getRenderSourceWithDef(this.pos, EDhDirection.EAST, renderDefinition);
+				ColumnRenderSource westRenderSource = this.getRenderSourceWithDef(this.pos, EDhDirection.WEST, renderDefinition);
 				ColumnRenderSource northWestRenderSource = this.getDiagonalRenderSource(thisRenderSource, EDhDirection.NORTH, EDhDirection.WEST, renderDefinition);
 				ColumnRenderSource northEastRenderSource = this.getDiagonalRenderSource(thisRenderSource, EDhDirection.NORTH, EDhDirection.EAST, renderDefinition);
 				ColumnRenderSource southWestRenderSource = this.getDiagonalRenderSource(thisRenderSource, EDhDirection.SOUTH, EDhDirection.WEST, renderDefinition);
@@ -312,24 +312,37 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 	 * async is done so each thread can run without waiting on others 
 	 * @param direction the direction to load relative to the given position, null will return the given position
 	 */
-	private ColumnRenderSource getRenderSourceForPos(long pos, @Nullable EDhDirection direction, AbstractDhApiRenderDefinition renderDefinition) 
+	private ColumnRenderSource getRenderSourceWithDef(long pos, @Nullable EDhDirection direction, AbstractDhApiRenderDefinition renderDefinition) 
+	{
+		// neighbors only need their edge facing this section
+		FullDataToRenderDataTransformer.RENDER_DEF.set(renderDefinition);
+		FullDataToRenderDataTransformer.ADJ_DIR.set((direction == null) ? null : direction.opposite());
+		try
+		{
+			return this.getRenderSourceForPos(pos, direction);
+		}
+		finally
+		{
+			FullDataToRenderDataTransformer.RENDER_DEF.remove();
+			FullDataToRenderDataTransformer.ADJ_DIR.remove();
+		}
+	}
+	/** Kept in DH 3.3.3's shape (signature and call order) so addons that mixin here, like SeedGen, still apply. */
+	private ColumnRenderSource getRenderSourceForPos(long pos, @Nullable EDhDirection direction) 
 	{
 		if (direction != null)
 		{
 			pos = DhSectionPos.getAdjacentPos(pos, direction);
 		}
 		final long finalPos = pos;
-		// neighbors only need their edge facing this section
-		EDhDirection adjDirection = (direction == null) ? null : direction.opposite();
-		
 		
 		try (FullDataSourceV2 fullDataSource =
 			// no direction means get the center LOD		
 			(direction == null)
 				? this.fullDataSourceProvider.get(finalPos)
-				: this.fullDataSourceProvider.getAdjForDirection(finalPos, adjDirection))
+				: this.fullDataSourceProvider.getAdjForDirection(finalPos, direction.opposite()))
 		{
-			ColumnRenderSource columnRenderSource = FullDataToRenderDataTransformer.transformFullDataToRenderSource(fullDataSource, this.clientLevelWrapper, renderDefinition, adjDirection);
+			ColumnRenderSource columnRenderSource = FullDataToRenderDataTransformer.transformFullDataToRenderSource(fullDataSource, this.clientLevelWrapper);
 			return columnRenderSource;
 		}
 		catch (Exception e)
@@ -355,7 +368,7 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 		}
 		
 		long northOrSouthPos = DhSectionPos.getAdjacentPos(this.pos, northOrSouth);
-		return this.getRenderSourceForPos(northOrSouthPos, eastOrWest, renderDefinition);
+		return this.getRenderSourceWithDef(northOrSouthPos, eastOrWest, renderDefinition);
 	}
 	private static boolean hasFluid(ColumnRenderSource renderSource, int relX, int relZ)
 	{
