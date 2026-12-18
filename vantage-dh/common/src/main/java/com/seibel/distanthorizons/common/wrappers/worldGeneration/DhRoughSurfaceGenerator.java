@@ -191,8 +191,10 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 			// to significantly speed up the process
 			// the in-between columns will be averaged from the generated data.
 			// SeedGen plan samples sparsely from detail 1, other surface plans from detail 3
-			int sparseFrom = com.seibel.distanthorizons.core.config.Config.Common.WorldGenerator.generatorPlan.get() == com.seibel.distanthorizons.api.enums.worldGeneration.EDhApiGeneratorPlan.SEED_GEN ? 1 : 3;
+			boolean seedGen = Config.Common.WorldGenerator.generatorPlan.get() == com.seibel.distanthorizons.api.enums.worldGeneration.EDhApiGeneratorPlan.SEED_GEN;
+			int sparseFrom = seedGen ? 0 : 3;
 			int step = (detailLevel >= sparseFrom && width >= 8) ? 4 : 2;
+			boolean anyBelowSea = false;
 			int minY = this.serverLevelWrapper.getMinHeight();
 			for (int x = 0; x < width; x+=step)
 			{
@@ -209,15 +211,20 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 					maxHeight -= this.serverLevelWrapper.getMinHeight(); // convert to level relative position
 					
 					heightmap.set(x + width * z, maxHeight);
+					anyBelowSea |= maxHeight <= this.genParams.relativeSeaLevel;
 				}
 			}
 			
 			// necessary to clean up random water pockets on the surface
-			smoothUnderwaterSpikes(width, 
-				heightmap, 
-				tempHeightmap, tempNeighborHeights,
-				step, this.genParams.relativeSeaLevel,
-				MAX_UNDERWATER_HEIGHT_DEVIATION);
+			// (SeedGen: nothing to clean when no sampled column reaches sea level)
+			if (!seedGen || anyBelowSea)
+			{
+				smoothUnderwaterSpikes(width, 
+					heightmap, 
+					tempHeightmap, tempNeighborHeights,
+					step, this.genParams.relativeSeaLevel,
+					MAX_UNDERWATER_HEIGHT_DEVIATION);
+			}
 			
 			// interp heights
 			for (int x = 0; x < width; x++)
@@ -242,6 +249,10 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 			//=====================//
 			//region
 			
+			// SeedGen: biome per sampled column, reused by the interpolated columns around it
+			IBiomeWrapper[] sampledBiomes = seedGen ? new IBiomeWrapper[width * width] : null;
+			ArrayList<int[]> stamps = seedGen ? this.findStructureStamps(chunkPosMinX, chunkPosMinZ, width, detailLevel, heightmap) : null;
+			
 			for (int x = 0; x < width; x++)
 			{
 				for (int z = 0; z < width; z++)
@@ -265,11 +276,29 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 					
 					// biome
 					long tb = HINT_CHECK ? System.nanoTime() : 0;
-					IBiomeWrapper biomeWrapper = getBiomeAtBlockPos(
-						this.genParams, this.serverLevelWrapper,
-						blockX,
-						surfaceHeight,
-						blockZ);
+					IBiomeWrapper biomeWrapper;
+					if (seedGen)
+					{
+						int sx = (x / step) * step, sz = (z / step) * step;
+						biomeWrapper = sampledBiomes[sx + width * sz];
+						if (biomeWrapper == null)
+						{
+							biomeWrapper = getBiomeAtBlockPos(
+								this.genParams, this.serverLevelWrapper,
+								chunkPosMinX * 16 + (sx << detailLevel),
+								(int) heightmap.getLong(sx + width * sz),
+								chunkPosMinZ * 16 + (sz << detailLevel));
+							sampledBiomes[sx + width * sz] = biomeWrapper;
+						}
+					}
+					else
+					{
+						biomeWrapper = getBiomeAtBlockPos(
+							this.genParams, this.serverLevelWrapper,
+							blockX,
+							surfaceHeight,
+							blockZ);
+					}
 					if (HINT_CHECK) { BIOME_NS.addAndGet(System.nanoTime() - tb); BIOME_COUNT.incrementAndGet(); }
 					boolean isColdBiome = biomeWrapper.isColdBiome();
 					
@@ -287,7 +316,8 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 						waterHeight, surfaceHeight, 
 						isColdBiome, surfaceBlock, biomeWrapper, 
 						this.genParams.relativeMaxHeight, 
-						x, z, blockX, blockZ, detailLevel, seed);
+						x, z, blockX, blockZ, detailLevel, seed,
+						stamps == null ? null : stampAt(stamps, blockX, blockZ, 1 << detailLevel));
 				}
 			}
 		}
@@ -307,7 +337,7 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 		boolean isColdBiome, 
 		IBlockStateWrapper surfaceBlock, IBiomeWrapper biomeWrapper, 
 		int relativeMaxHeight, 
-		int x, int z, int blockX, int blockZ, byte detailLevel, long seed)
+		int x, int z, int blockX, int blockZ, byte detailLevel, long seed, int[] stamp)
 	{
 		// clear the pooled array before we start populating it
 		apiDataPoints.clear();
@@ -377,7 +407,11 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 		
 		
 		// Vantage: seed-based tree approximation (seedgen style), only on dry land
-		if (waterHeight == NO_WATER_HEIGHT && surfaceHeight != 0)
+		if (stamp != null && waterHeight == NO_WATER_HEIGHT && surfaceHeight != 0)
+		{
+			surfaceHeight = this.addStamp(apiDataPoints, biomeWrapper, surfaceHeight, relativeMaxHeight, stamp);
+		}
+		else if (waterHeight == NO_WATER_HEIGHT && surfaceHeight != 0)
 		{
 			surfaceHeight = this.addTree(apiDataPoints, biomeWrapper, surfaceHeight, relativeMaxHeight, blockX, blockZ, detailLevel, seed);
 		}
@@ -840,6 +874,122 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 			points.add(DhApiTerrainDataPoint.create((byte) 0, 0, LodUtil.MAX_MC_LIGHT, surface, bottom, below, biome));
 		}
 		points.add(DhApiTerrainDataPoint.create((byte) 0, 0, LodUtil.MAX_MC_LIGHT, bottom, top, this.treeBlock(type + "_leaves"), biome));
+		return top;
+	}
+	
+	//endregion
+	
+	
+	
+	//============//
+	// structures //
+	//============//
+	//region
+	
+	private static final String[] VILLAGE_BIOMES = {"plains", "desert", "savanna", "taiga", "meadow"};
+	private static final String[] OUTPOST_BIOMES = {"plains", "desert", "savanna", "taiga", "meadow", "grove", "snowy_slopes", "peaks", "cherry"};
+	private static final AtomicInteger STRUCT_TILES = new AtomicInteger();
+	private static final java.util.concurrent.atomic.AtomicBoolean STRUCT_FAILED = new java.util.concurrent.atomic.AtomicBoolean();
+	
+	/**
+	 * Cheap fakes for structure start chunks: {minX, minZ, maxX, maxZ, height, kind (0 village house, 1 outpost), variant}.
+	 * Only for small tiles (detail 3 and finer), and only the villages and pillager outposts sets.
+	 */
+	private ArrayList<int[]> findStructureStamps(int chunkMinX, int chunkMinZ, int width, byte detailLevel, LongArrayList heightmap)
+	{
+		#if MC_VER >= MC_1_19_4
+		if (detailLevel > 3) return null;
+		try
+		{
+			int chunks = Math.max(1, (width << detailLevel) / 16);
+			net.minecraft.world.level.chunk.ChunkGeneratorStructureState state = this.genParams.serverLevel.getChunkSource().getGeneratorState();
+			ArrayList<int[]> stamps = null;
+			for (net.minecraft.core.Holder<net.minecraft.world.level.levelgen.structure.StructureSet> set : state.possibleStructureSets())
+			{
+				String key = set.unwrapKey().map(Object::toString).orElse("");
+				int kind = key.contains("villages") ? 0 : key.contains("pillager_outposts") ? 1 : -1;
+				if (kind < 0) continue;
+				
+				for (int cx = chunkMinX; cx < chunkMinX + chunks; cx++)
+				{
+					for (int cz = chunkMinZ; cz < chunkMinZ + chunks; cz++)
+					{
+						if (!set.value().placement().isStructureChunk(state, cx, cz)) continue;
+						
+						// biome + dry land check at the chunk centre
+						int mx = cx * 16 + 8, mz = cz * 16 + 8;
+						int h = (int) heightmap.getLong((((mx - chunkMinX * 16) >> detailLevel)) + width * ((mz - chunkMinZ * 16) >> detailLevel));
+						if (h <= this.genParams.relativeSeaLevel) continue;
+						IBiomeWrapper biome = getBiomeAtBlockPos(this.genParams, this.serverLevelWrapper, mx, h, mz);
+						String id = biome.getSerialString();
+						if (id == null) continue;
+						boolean ok = false;
+						for (String b : kind == 0 ? VILLAGE_BIOMES : OUTPOST_BIOMES) { ok |= id.contains(b); }
+						if (!ok) continue;
+						
+						if (stamps == null) stamps = new ArrayList<>();
+						long hash = treeHash(cx, cz, kind + 1);
+						if (kind == 1)
+						{
+							stamps.add(new int[]{ cx * 16 + 7, cz * 16 + 7, cx * 16 + 9, cz * 16 + 9, 12, 1, 0 });
+						}
+						else
+						{
+							// 3 of the 9 5x5 cells in the chunk
+							for (int i = 0; i < 3; i++)
+							{
+								int cell = (int) Math.floorMod(hash >>> (i * 8), 9L);
+								int hx = cx * 16 + (cell % 3) * 5 + 1, hz = cz * 16 + (cell / 3) * 5 + 1;
+								stamps.add(new int[]{ hx, hz, hx + 4, hz + 4, 4, 0, (int) ((hash >>> 40) & 3) });
+							}
+						}
+					}
+				}
+			}
+			
+			if (stamps != null && STRUCT_TILES.incrementAndGet() <= 5)
+			{
+				LOGGER.info("Vantage seedgen structures stamped: " + stamps.size());
+			}
+			return stamps;
+		}
+		catch (Throwable e)
+		{
+			if (STRUCT_FAILED.compareAndSet(false, true)) LOGGER.warn("Vantage seedgen structures skipped: " + e);
+		}
+		#endif
+		return null;
+	}
+	
+	private static int[] stampAt(ArrayList<int[]> stamps, int blockX, int blockZ, int size)
+	{
+		for (int[] s : stamps)
+		{
+			if (blockX <= s[2] && blockX + size - 1 >= s[0] && blockZ <= s[3] && blockZ + size - 1 >= s[1]) return s;
+		}
+		return null;
+	}
+	
+	private int addStamp(ArrayList<DhApiTerrainDataPoint> points, IBiomeWrapper biome, int surface, int maxHeight, int[] stamp)
+	{
+		int top = Math.min(surface + stamp[4], maxHeight);
+		if (top <= surface) return surface;
+		String wall, roof = null;
+		if (stamp[5] == 1) wall = "dark_oak_planks";
+		else
+		{
+			wall = (stamp[6] & 1) == 0 ? "oak_planks" : "cobblestone";
+			roof = (stamp[6] & 2) == 0 ? "dark_oak_planks" : "spruce_planks";
+		}
+		int wallTop = roof == null ? top : top - 1;
+		if (wallTop > surface)
+		{
+			points.add(DhApiTerrainDataPoint.create((byte) 0, 0, LodUtil.MAX_MC_LIGHT, surface, wallTop, this.treeBlock(wall), biome));
+		}
+		if (roof != null)
+		{
+			points.add(DhApiTerrainDataPoint.create((byte) 0, 0, LodUtil.MAX_MC_LIGHT, wallTop, top, this.treeBlock(roof), biome));
+		}
 		return top;
 	}
 	

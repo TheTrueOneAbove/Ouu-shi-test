@@ -81,6 +81,18 @@ public class DhWorldGenerator implements IDhApiWorldGenerator
 	
 	public DhWorldGenerator(IDhServerLevel serverLevel)
 	{
+		// Vantage: one-time move of the old surface plans to SEED_GEN
+		if (!Config.Common.WorldGenerator.vantageSeedGenMigrated.get())
+		{
+			EDhApiGeneratorPlan oldPlan = Config.Common.WorldGenerator.generatorPlan.get();
+			if (oldPlan == EDhApiGeneratorPlan.SURFACE_ONLY || oldPlan == EDhApiGeneratorPlan.SURFACE_THEN_CHUNKS)
+			{
+				Config.Common.WorldGenerator.generatorPlan.set(EDhApiGeneratorPlan.SEED_GEN);
+			}
+			Config.Common.WorldGenerator.vantageSeedGenMigrated.set(true);
+		}
+		LOGGER.info("Vantage generator plan: " + Config.Common.WorldGenerator.generatorPlan.get());
+		
 		this.serverLevel = serverLevel;
 		this.serverLevelWrapper = serverLevel.getServerLevelWrapper();
 		
