@@ -6,4 +6,4 @@ Vantage is a fork of [Distant Horizons](https://gitlab.com/distant-horizons-team
 - **Shader toggle crash**: turning on BSL/Bliss no longer swaps the LOD engine from Blaze3D to OpenGL mid-game (that swap came right before the Adreno crash in the log). DH now starts on OpenGL, the path Iris uses.
 - **Config no longer wiped**: Vantage's config version is back to stock DH (6), so launcher-written DH settings are kept.
 
-Tested by the automated run (software GL on Linux): 26.3 plain and 26.3 with Iris + Bliss both bind the OpenGL engine and draw LODs, with no engine swap; 26.2 autotested. Not tested on a phone or Adreno: the crash fix is reasoned from your log. The test can't toggle shaders mid-game. Forge 1.20.1 builds but was not launched.
+Tested by the automated run (software GL on Linux): 26.3 plain and 26.3 with Iris + Bliss both bind the OpenGL engine and draw LODs, with no engine swap; 26.2 autotested. Turning Bliss on mid-game (K key) was also tested: the engine swaps to Iris cleanly and LODs keep drawing. Not tested on a phone or Adreno: the crash fix is reasoned from your log. Forge 1.20.1 builds but was not launched.
