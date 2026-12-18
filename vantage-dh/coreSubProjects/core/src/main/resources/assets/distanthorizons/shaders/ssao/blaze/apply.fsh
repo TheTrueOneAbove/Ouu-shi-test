@@ -33,6 +33,10 @@ float BilateralGaussianBlur(const in vec2 texcoord, const in float linearDepth, 
     
     vec2 pixelSize = 1.0 / uViewSize;
 
+    // spatial weights depend only on the offset: 2r+1 exp() per pixel instead of (2r+1)^2
+    float wx[7];
+    for (int i = -radius; i <= radius; i++) wx[i + 3] = Gaussian(g_sigmaX, float(i));
+
     float accum = 0.0;
     float total = 0.0;
     for (int iy = -radius; iy <= radius; iy++) 
@@ -41,7 +45,7 @@ float BilateralGaussianBlur(const in vec2 texcoord, const in float linearDepth, 
 
         for (int ix = -radius; ix <= radius; ix++) 
         {
-            float fx = Gaussian(g_sigmaX, ix);
+            float fx = wx[ix + 3];
 
             vec2 sampleTexCoord = texcoord + ivec2(ix, iy) * pixelSize;
             
