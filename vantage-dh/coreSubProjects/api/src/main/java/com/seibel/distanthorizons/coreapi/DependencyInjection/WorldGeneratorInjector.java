@@ -25,7 +25,6 @@ import com.seibel.distanthorizons.coreapi.util.StringUtil;
 import com.seibel.distanthorizons.api.interfaces.world.IDhApiLevelWrapper;
 
 import java.util.HashMap;
-import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * This class takes care of dependency injection for world generators. <Br>
@@ -39,7 +38,8 @@ public class WorldGeneratorInjector
 	public static final WorldGeneratorInjector INSTANCE = new WorldGeneratorInjector();
 	
 	/** Concurrent since each level's request thread can bind generators at the same time. */
-	private final ConcurrentHashMap<IDhApiLevelWrapper, OverrideInjector> worldGeneratorByLevelWrapper = new ConcurrentHashMap<>();
+	// stays a HashMap (as in stock DH) so addons with accessors on it, like SeedGen, still bind; access is synchronized instead
+	private final HashMap<IDhApiLevelWrapper, OverrideInjector> worldGeneratorByLevelWrapper = new HashMap<>();
 	
 	/**
 	 * This is used to determine if an override is part of Distant Horizons'
@@ -83,7 +83,7 @@ public class WorldGeneratorInjector
 	 * @throws IllegalArgumentException if a non-Distant Horizons world generator with the priority CORE is passed in
 	 * @see DependencyInjector#bind(Class, IBindable)
 	 */
-	public void bind(IDhApiLevelWrapper levelForWorldGenerator, IDhApiWorldGenerator worldGeneratorImplementation) throws NullPointerException, IllegalArgumentException
+	public synchronized void bind(IDhApiLevelWrapper levelForWorldGenerator, IDhApiWorldGenerator worldGeneratorImplementation) throws NullPointerException, IllegalArgumentException
 	{
 		// validate inputs
 		if (levelForWorldGenerator == null)
@@ -105,7 +105,7 @@ public class WorldGeneratorInjector
 	}
 	
 	/** Removes every world generator bound to a given level. */
-	public void unbind(IDhApiLevelWrapper levelForWorldGenerator)
+	public synchronized void unbind(IDhApiLevelWrapper levelForWorldGenerator)
 	{
 		if (levelForWorldGenerator != null)
 		{
@@ -114,7 +114,7 @@ public class WorldGeneratorInjector
 	}
 	
 	/** Removes all bound world generators. */
-	public void clear() { this.worldGeneratorByLevelWrapper.clear(); }
+	public synchronized void clear() { this.worldGeneratorByLevelWrapper.clear(); }
 	
 	//endregion
 	
@@ -133,7 +133,7 @@ public class WorldGeneratorInjector
 	 *
 	 * @see OverrideInjector#get(Class)
 	 */
-	public IDhApiWorldGenerator get(IDhApiLevelWrapper levelForWorldGenerator) throws ClassCastException
+	public synchronized IDhApiWorldGenerator get(IDhApiLevelWrapper levelForWorldGenerator) throws ClassCastException
 	{
 		OverrideInjector injector = this.worldGeneratorByLevelWrapper.get(levelForWorldGenerator);
 		if (injector == null)
@@ -148,7 +148,7 @@ public class WorldGeneratorInjector
 	}
 	
 	/** Used for unit tests */
-	public int boundLevelCount() { return this.worldGeneratorByLevelWrapper.size(); }
+	public synchronized int boundLevelCount() { return this.worldGeneratorByLevelWrapper.size(); }
 	
 	//endregion
 	

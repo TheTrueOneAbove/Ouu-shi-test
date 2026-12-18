@@ -158,6 +158,7 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 			return;
 		}
 
+		long tGen = HINT_CHECK ? System.nanoTime() : 0;
 		this.genParams.cachedDensity.createThreadLocal();
 		long seed = this.genParams.serverLevel.getSeed();
 
@@ -186,15 +187,16 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 				}
 			}
 			
-			// only generate heights for 1 in 4 columns
+			// only generate heights for 1 in 4 columns (1 in 16 for far LODs, where a column already spans 8+ blocks)
 			// to significantly speed up the process
 			// the in-between columns will be averaged from the generated data.
+			int step = (detailLevel >= 3 && width >= 8) ? 4 : 2;
 			int minY = this.serverLevelWrapper.getMinHeight();
-			for (int x = 0; x < width; x+=2)
+			for (int x = 0; x < width; x+=step)
 			{
 				// Vantage: seedgen trick, start each march near the neighbouring column's surface instead of the world top
-				int hint = (x == 0) ? Integer.MIN_VALUE : (int) heightmap.getLong(x - 2) + minY;
-				for (int z = 0; z < width; z+=2)
+				int hint = (x == 0) ? Integer.MIN_VALUE : (int) heightmap.getLong(x - step) + minY;
+				for (int z = 0; z < width; z+=step)
 				{
 					// convert to block pos
 					int blockX = chunkPosMinX * 16 + (x * BitShiftUtil.powerOfTwo(detailLevel));
@@ -212,7 +214,7 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 			smoothUnderwaterSpikes(width, 
 				heightmap, 
 				tempHeightmap, tempNeighborHeights,
-				this.genParams.relativeSeaLevel,
+				step, this.genParams.relativeSeaLevel,
 				MAX_UNDERWATER_HEIGHT_DEVIATION);
 			
 			// interp heights
@@ -223,7 +225,7 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 					long maxHeightLong = heightmap.getLong(x + width * z);
 					if (maxHeightLong == NO_HEIGHT_GENERATED)
 					{
-						maxHeightLong = interpHeightFromAdjacentValues(x, z, width, heightmap);
+						maxHeightLong = interpHeightFromAdjacentValues(x, z, width, step, heightmap);
 						heightmap.set(x + width * z, maxHeightLong);
 					}
 				}
@@ -260,11 +262,13 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 					
 					
 					// biome
+					long tb = HINT_CHECK ? System.nanoTime() : 0;
 					IBiomeWrapper biomeWrapper = getBiomeAtBlockPos(
 						this.genParams, this.serverLevelWrapper,
 						blockX,
 						surfaceHeight,
 						blockZ);
+					if (HINT_CHECK) { BIOME_NS.addAndGet(System.nanoTime() - tb); BIOME_COUNT.incrementAndGet(); }
 					boolean isColdBiome = biomeWrapper.isColdBiome();
 					
 					
@@ -292,6 +296,7 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 		
 		//endregion
 		
+		if (HINT_CHECK && detailLevel < 13) { DET_N.incrementAndGet(detailLevel); DET_NS.addAndGet(detailLevel, System.nanoTime() - tGen); }
 		resultConsumer.accept(pooledFullDataSource);
 	}
 	private void populateApiDataPoints(
@@ -383,15 +388,15 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 	}
 	
 	
-	private static long interpHeightFromAdjacentValues(int x, int z, int width, LongArrayList heightmap)
+	private static long interpHeightFromAdjacentValues(int x, int z, int width, int step, LongArrayList heightmap)
 	{
 		long maxHeightLong;
 		
-		int x0 = (x / 2) * 2;
-		int z0 = (z / 2) * 2;
-		// clamp to width - 2 since that's the last known column/row
-		int x1 = Math.min(x0 + 2, width - 2);
-		int z1 = Math.min(z0 + 2, width - 2);
+		int last = ((width - 1) / step) * step; // last known column/row
+		int x0 = Math.min((x / step) * step, last);
+		int z0 = Math.min((z / step) * step, last);
+		int x1 = Math.min(x0 + step, last);
+		int z1 = Math.min(z0 + step, last);
 		
 		long h00 = heightmap.getLong(x0 + width * z0);
 		long h10 = heightmap.getLong(x1 + width * z0);
@@ -422,7 +427,7 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 		int width, 
 		LongArrayList heightmap, 
 		LongArrayList tempHeightmap, LongArrayList neighborHeights,
-		int relativeSeaLevel, int maxDeviation)
+		int step, int relativeSeaLevel, int maxDeviation)
 	{
 		// snapshot the original heights so we don't accidentally
 		// sample against modified data
@@ -432,9 +437,9 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 		
 		neighborHeights.clear();
 		
-		for (int x = 0; x < width; x+=2)
+		for (int x = 0; x < width; x+=step)
 		{
-			for (int z = 0; z < width; z+=2)
+			for (int z = 0; z < width; z+=step)
 			{
 				long centerHeight = originalHeightmap.getLong(x + width * z);
 				if (centerHeight == NO_HEIGHT_GENERATED)
@@ -458,10 +463,11 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 				// get neighbors //
 				//region
 				
+				neighborHeights.clear(); // Vantage: stock DH kept every earlier column's neighbours here, skewing the median
 				int neighborCounts = 0;
-				for (int diffX = -2; diffX <= 2; diffX += 2)
+				for (int diffX = -step; diffX <= step; diffX += step)
 				{
-					for (int diffZ = -2; diffZ <= 2; diffZ += 2)
+					for (int diffZ = -step; diffZ <= step; diffZ += step)
 					{
 						if (diffX == 0 
 							&& diffZ == 0)
@@ -899,6 +905,16 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 	private static final java.util.concurrent.atomic.AtomicLong HINT_WRONG = new java.util.concurrent.atomic.AtomicLong();
 	private static final java.util.concurrent.atomic.AtomicLong HINT_NS = new java.util.concurrent.atomic.AtomicLong();
 	private static final java.util.concurrent.atomic.AtomicLong FULL_NS = new java.util.concurrent.atomic.AtomicLong();
+	private static final java.util.concurrent.atomic.AtomicLong BIOME_NS = new java.util.concurrent.atomic.AtomicLong();
+	private static final java.util.concurrent.atomic.AtomicLong BIOME_COUNT = new java.util.concurrent.atomic.AtomicLong();
+	private static final java.util.concurrent.atomic.AtomicLongArray DET_N = new java.util.concurrent.atomic.AtomicLongArray(13);
+	private static final java.util.concurrent.atomic.AtomicLongArray DET_NS = new java.util.concurrent.atomic.AtomicLongArray(13);
+	private static String detailStats()
+	{
+		StringBuilder b = new StringBuilder();
+		for (int d = 0; d < 13; d++) { long n = DET_N.get(d); if (n > 0) b.append(" d").append(d).append('=').append(DET_NS.get(d) / n / 1_000_000).append("ms x").append(n); }
+		return b.toString();
+	}
 	
 	/** Vantage: like the marching search, but starts near {@code hintY} (a neighbour's surface) when that is safe. */
 	private static int findSurfaceHeight(GenParams genParams, ILevelWrapper levelWrapper, int blockX, int blockZ, int hintY)
@@ -923,7 +939,7 @@ public class DhRoughSurfaceGenerator implements IRoughGenerator
 			}
 			if (checked % 20000 == 0)
 			{
-				LOGGER.info("Vantage hintcheck: " + HINT_WRONG.get() + " wrong of " + checked + ", hinted " + HINT_NS.get() / checked + "ns vs full " + FULL_NS.get() / checked + "ns per column");
+				LOGGER.info("Vantage hintcheck: " + HINT_WRONG.get() + " wrong of " + checked + ", hinted " + HINT_NS.get() / checked + "ns vs full " + FULL_NS.get() / checked + "ns per column, biome " + BIOME_NS.get() / Math.max(1, BIOME_COUNT.get()) + "ns x" + BIOME_COUNT.get() + ", gen" + detailStats());
 			}
 		}
 		return found;
