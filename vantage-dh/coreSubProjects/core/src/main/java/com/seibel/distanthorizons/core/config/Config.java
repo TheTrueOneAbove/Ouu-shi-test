@@ -185,6 +185,7 @@ public class Config
 					
 					public static ConfigEntry<Integer> lodChunkRenderDistanceRadius = new ConfigEntry.Builder<Integer>()
 						.setMinDefaultMax(32, 256, 65536)
+						.setUseApiOverwrite(false) // SeedGen's API sets 4096 (stock DH max) and would lock the slider
 						.comment("" +
 							"The radius of the mod's render distance. (measured in chunks)\n" +
 							"\n" +
