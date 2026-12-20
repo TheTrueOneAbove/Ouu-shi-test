@@ -173,7 +173,6 @@ if (isNotCommonProject) {
             attributes(
                 'Implementation-Title': rootProject.mod_name,
                 'Implementation-Version': rootProject.mod_version,
-                'Multi-Release': true,
                 'Main-Class': 'com.seibel.distanthorizons.core.jar.JarMain',
             )
             if (project.name == "forge112") {
@@ -538,6 +537,9 @@ if (isNotCommonProject) {
         // FML's ASM can't read them and logs a "corrupt zip" error for each on every start
         if (rootProject.minecraft_version == "1.7.10")
             exclude "META-INF/versions/**"
+
+        // remapJar drops META-INF/versions; a Multi-Release flag without that folder crashes Forge's securejarhandler
+        addMultiReleaseAttribute = false
 
         mergeServiceFiles()
     }
