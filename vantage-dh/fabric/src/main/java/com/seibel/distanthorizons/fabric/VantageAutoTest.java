@@ -23,6 +23,8 @@ final class VantageAutoTest
 	private static final String BORDER = System.getenv("VANTAGE_BORDER"); // e.g. 2000 to check LODs stop at the border
 	/** env VANTAGE_FLY=true: jump into far coarse LODs, to catch near sections that never refresh */
 	private static final boolean FLY = Boolean.parseBoolean(System.getenv("VANTAGE_FLY"));
+	/** env VANTAGE_REUSE=true: reopen the last test world and stand still, e.g. to check a world after removing SeedGen */
+	private static final boolean REUSE = Boolean.parseBoolean(System.getenv("VANTAGE_REUSE"));
 	private static long t0;
 	
 	static void tick(Minecraft mc)
@@ -49,8 +51,9 @@ final class VantageAutoTest
 		}
 		if (stage == 0 && screen instanceof TitleScreen)
 		{
-			stage = 1;
-			CreateWorldScreen.openFresh(mc, () -> {});
+			stage = REUSE ? 2 : 1;
+			if (REUSE) mc.createWorldOpenFlows().openWorld("vantage-test", () -> LOG.error("VANTAGE-AUTOTEST FAIL world didn't open"));
+			else CreateWorldScreen.openFresh(mc, () -> {});
 		}
 		else if (stage == 1 && screen instanceof CreateWorldScreen)
 		{
@@ -75,6 +78,7 @@ final class VantageAutoTest
 		double s = (System.nanoTime() - t0) / 1e9;
 		mc.player.getAbilities().flying = true;
 		if (FLY) { fly(mc, s); return; }
+		if (REUSE) { watch(mc, s, 0); return; }
 		// each stage runs once when its time is reached
 		if (stage == 3 && s > 2) { cmd(mc, "tp @s ~ 160 ~ 0 10"); if (BORDER != null) cmd(mc, "worldborder set " + BORDER); stage++; }
 		else if (stage == 4 && s > 60) { shot(mc, "1 horizon"); mc.player.setYRot(180); stage++; }
@@ -89,8 +93,15 @@ final class VantageAutoTest
 	{
 		if (stage == 3 && s > 2) { cmd(mc, "tp @s ~ 150 ~ 0 30"); stage++; }
 		else if (stage == 4 && s > 60) { stats(); cmd(mc, "tp @s ~1500 150 ~ 0 30"); stage++; }
-		else if (stage >= 5 && stage <= 8 && s > 60 + (stage - 4) * 25) { shot(mc, "jumped " + (stage - 4) * 25 + "s"); stage++; }
-		else if (stage == 9 && s > 163) { stats(); LOG.info("VANTAGE-AUTOTEST done"); mc.stop(); stage++; }
+		else if (stage >= 5) watch(mc, s, 60);
+	}
+	
+	/** screenshots 25, 50, 75 and 100 s after the given time, then quit */
+	private static void watch(Minecraft mc, double s, int start) throws Exception
+	{
+		if (stage < 5) stage = 5;
+		if (stage <= 8 && s > start + (stage - 4) * 25) { shot(mc, "watch " + (stage - 4) * 25 + "s"); stats(); stage++; }
+		else if (stage == 9 && s > start + 103) { LOG.info("VANTAGE-AUTOTEST done"); mc.stop(); stage++; }
 	}
 	
 	private static void cmd(Minecraft mc, String c)
