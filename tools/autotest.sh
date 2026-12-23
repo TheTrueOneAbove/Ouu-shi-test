@@ -4,6 +4,7 @@
 # 4 screenshots, logs fps + DH F3 stats, quits; then prints errors from the log.
 # seedgen: also loads the Distant Horizons SeedGen addon (ARR, fetched from Modrinth, never committed).
 # VANTAGE_FLY=true: jump into far, coarse terrain and take 4 screenshots 25 s apart (LODs must sharpen, not stay as slabs).
+# VANTAGE_REUSE=true: reopen the world from the last run, stand still, take 4 screenshots (e.g. run 1 with seedgen, run 2 without).
 # iris: also loads Sodium + Iris + the Bliss shader pack from Modrinth.
 set -u
 MC=${1:-26.3}; shift || true
@@ -13,7 +14,8 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/vantage-dh"
 export JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64
 R=run/client
-rm -rf $R/logs/latest.log $R/saves/vantage-test* $R/screenshots $R/mods/*.jar $R/shaderpacks $R/config/iris.properties $R/config/DistantHorizons.toml
+[ "${VANTAGE_REUSE:-false}" = true ] || rm -rf $R/saves/vantage-test*
+rm -rf $R/logs/latest.log $R/screenshots $R/mods/*.jar $R/shaderpacks $R/config/iris.properties $R/config/DistantHorizons.toml
 mkdir -p $R/mods $R/config; touch $R/options.txt
 # VANTAGE_TOML=<file>: start from this DH config instead of defaults (A/B of render settings)
 [ -n "${VANTAGE_TOML:-}" ] && cp "$VANTAGE_TOML" $R/config/DistantHorizons.toml
