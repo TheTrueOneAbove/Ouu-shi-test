@@ -3,6 +3,7 @@
 # Boots the dev client on a virtual display with software GL, makes a fresh world, flies, takes
 # 4 screenshots, logs fps + DH F3 stats, quits; then prints errors from the log.
 # seedgen: also loads the Distant Horizons SeedGen addon (ARR, fetched from Modrinth, never committed).
+# VANTAGE_FLY=true: jump into far, coarse terrain and take 4 screenshots 25 s apart (LODs must sharpen, not stay as slabs).
 # iris: also loads Sodium + Iris + the Bliss shader pack from Modrinth.
 set -u
 MC=${1:-26.3}; shift || true

@@ -1,8 +1,10 @@
-## Vantage 3.4.2-vantage.10: Forge 1.20.1 launch crash fixed
+## Vantage 3.4.2-vantage.11: no more giant blocky hills near you
 
 Vantage is a fork of [Distant Horizons](https://gitlab.com/distant-horizons-team/distant-horizons) 3.4.1 (LGPL v3; all credit for the LOD engine to the DH team). Remove any older Vantage jar and any real Distant Horizons jar first.
 
-- **The Forge 1.20.1 jar no longer crashes at launch** (`NoSuchFileException: /META-INF/versions`). It was marked multi-release, which Forge's jar loader can't handle once the remapper strips that folder. Every earlier Forge build had this bug.
+- **Nearby LODs no longer stay stuck as huge flat slabs.** Terrain you approach starts as a stretched copy of its low-detail version. The sharp version was often ready, but refreshes always waited behind every new LOD load, so while flying or after a teleport the slabs stayed. Nearby refreshes now take turns with new loads. Most visible with shaders on, because LODs then draw closer to you, and with SeedGen off.
+- In our test (teleport into far terrain, 100 s): 20 nearby sections still slabs before, 0 now. Slabs can still show briefly right after you arrive. Tested with software rendering; not yet tested on a phone.
+- Still included from vantage.10: **The Forge 1.20.1 jar no longer crashes at launch** (`NoSuchFileException: /META-INF/versions`). It was marked multi-release, which Forge's jar loader can't handle once the remapper strips that folder. Every earlier Forge build had this bug.
 - Still included from vantage.9: **With SeedGen installed, the LOD render distance slider is yours again (up to 65536).** SeedGen was built for stock DH, whose max is 4096, and it pins the distance to 4096 through DH's settings API, which greyed out the slider. Vantage now ignores outside mods for that one setting. Your saved value is used as-is.
 - Note: SeedGen's own "extended distance" option no longer changes the LOD distance; set it with the slider.
 - Large distances cost memory and generation time, especially on phones.
