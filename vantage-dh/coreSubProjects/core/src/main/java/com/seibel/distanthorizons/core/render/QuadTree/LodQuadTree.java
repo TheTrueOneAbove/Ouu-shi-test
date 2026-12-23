@@ -140,6 +140,10 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 	private long cachedRegenTaskCount = 0L;
 	/** render loads finished as of the last tick */
 	private int lastCompletedRenderLoadCount = 0;
+	/** sections closer than this get their refreshes loaded alongside first time loads */
+	private static final int NEAR_RELOAD_BLOCK_DISTANCE = 512;
+	/** used to alternate between near refreshes and the normal load order */
+	private boolean nearReloadTurn = false;
 	/** render loads held back this tick, world gen waits on them */
 	private int waitingRenderLoadCount = 0;
 	
@@ -832,6 +836,14 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		}
 		this.sectionsToReload.addAll(positionsToRequeue);
 	}
+	/** parents that are only standing in for their children aren't included */
+	private boolean isNearVisibleReload(DhBlockPos2D playerPos, LodRenderSection section)
+	{
+		return section.canRender()
+			&& section.getRenderingEnabled()
+			&& DhSectionPos.getChebyshevSignedBlockDistance(section.pos, playerPos) < NEAR_RELOAD_BLOCK_DISTANCE
+			&& DhSectionPos.getDetailLevel(section.pos) <= this.calcExpectedDetailLevel(playerPos, section.pos) + DhSectionPos.SECTION_MINIMUM_DETAIL_LEVEL;
+	}
 	private void loadQueuedSections(DhBlockPos2D playerPos, HashSet<LodRenderSection> nodesNeedingLoading)
 	{
 		PriorityTaskPicker.Executor executor = ThreadPoolUtil.getRenderLoadingExecutor();
@@ -917,6 +929,17 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 			return Double.compare(aBlockDistance, bBlockDistance); // smaller numbers first
 		});
 		
+		// Vantage: the sort puts reloads last, so while flying first time loads never ran out and
+		// sections near the player kept the stretched low-detail data they started with
+		ArrayList<LodRenderSection> nearReloadList = new ArrayList<>();
+		for (LodRenderSection section : loadSectionList)
+		{
+			if (this.isNearVisibleReload(playerPos, section))
+			{
+				nearReloadList.add(section);
+			}
+		}
+		
 		// only hand out what the threads can start before the next tick
 		int completedCount = executor.getCompletedTaskCount();
 		int maxLoadingCount = executor.getPoolSize() + (completedCount - this.lastCompletedRenderLoadCount);
@@ -924,14 +947,21 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		
 		int loadingCount = executor.getQueueSize() + executor.getRunningTaskCount();
 		int queuedCount = 0;
-		for (int i = 0; i < loadSectionList.size() && loadingCount + queuedCount < maxLoadingCount; i++)
+		int nearIndex = 0;
+		int listIndex = 0;
+		while ((nearIndex < nearReloadList.size() || listIndex < loadSectionList.size())
+			&& loadingCount + queuedCount < maxLoadingCount)
 		{
-			LodRenderSection renderSection = loadSectionList.get(i);
+			// near reloads are in both lists, the upload check below skips the second one
+			boolean pickNear = nearIndex < nearReloadList.size()
+				&& (this.nearReloadTurn || listIndex >= loadSectionList.size());
+			LodRenderSection renderSection = pickNear ? nearReloadList.get(nearIndex++) : loadSectionList.get(listIndex++);
 			if (!renderSection.gpuUploadInProgress() 
 				&& !renderSection.gpuUploadComplete()
 				&& renderSection.uploadRenderDataToGpuAsync())
 			{
 				queuedCount++;
+				this.nearReloadTurn = !pickNear;
 			}
 		}
 		

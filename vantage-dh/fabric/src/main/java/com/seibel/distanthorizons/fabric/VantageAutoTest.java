@@ -21,6 +21,8 @@ final class VantageAutoTest
 	private static final DhLogger LOG = new DhLoggerBuilder().build(); // slf4j is relocated in the shadow jar
 	private static int stage, ticks;
 	private static final String BORDER = System.getenv("VANTAGE_BORDER"); // e.g. 2000 to check LODs stop at the border
+	/** env VANTAGE_FLY=true: jump into far coarse LODs, to catch near sections that never refresh */
+	private static final boolean FLY = Boolean.parseBoolean(System.getenv("VANTAGE_FLY"));
 	private static long t0;
 	
 	static void tick(Minecraft mc)
@@ -72,6 +74,7 @@ final class VantageAutoTest
 		if (stage < 3 || mc.player == null) return;
 		double s = (System.nanoTime() - t0) / 1e9;
 		mc.player.getAbilities().flying = true;
+		if (FLY) { fly(mc, s); return; }
 		// each stage runs once when its time is reached
 		if (stage == 3 && s > 2) { cmd(mc, "tp @s ~ 160 ~ 0 10"); if (BORDER != null) cmd(mc, "worldborder set " + BORDER); stage++; }
 		else if (stage == 4 && s > 60) { shot(mc, "1 horizon"); mc.player.setYRot(180); stage++; }
@@ -79,6 +82,15 @@ final class VantageAutoTest
 		else if (stage == 6 && s > 72) { shot(mc, "3 down"); stats(); cmd(mc, "tp @s ~3000 160 ~ 0 10"); stage++; }
 		else if (stage == 7 && s > 150) { shot(mc, "4 after teleport"); stats(); stage++; }
 		else if (stage == 8 && s > 153) { LOG.info("VANTAGE-AUTOTEST done"); mc.stop(); stage++; }
+	}
+	
+	/** 60 s so coarse far LODs exist, then jump into them and watch the terrain sharpen */
+	private static void fly(Minecraft mc, double s) throws Exception
+	{
+		if (stage == 3 && s > 2) { cmd(mc, "tp @s ~ 150 ~ 0 30"); stage++; }
+		else if (stage == 4 && s > 60) { stats(); cmd(mc, "tp @s ~1500 150 ~ 0 30"); stage++; }
+		else if (stage >= 5 && stage <= 8 && s > 60 + (stage - 4) * 25) { shot(mc, "jumped " + (stage - 4) * 25 + "s"); stage++; }
+		else if (stage == 9 && s > 163) { stats(); LOG.info("VANTAGE-AUTOTEST done"); mc.stop(); stage++; }
 	}
 	
 	private static void cmd(Minecraft mc, String c)
