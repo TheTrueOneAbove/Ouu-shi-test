@@ -77,10 +77,8 @@ public class LodBufferContainer implements IDhApiTerrainBufferContainer, AutoClo
 	private IDhApiVertexBufferWrapper[] vboOpaqueWrappers;
 	/** the opaque buffers that can face the camera, see {@link #updateVisibleFaces} */
 	private IDhApiVertexBufferWrapper[] visibleOpaqueWrappers;
-	/** the direction each opaque buffer faces, null entries are always drawn */
-	private EDhDirection[] opaqueBufferFaces = new EDhDirection[0];
-	/** relative to {@link #minCornerBlockPos} */
-	private int highestDownFaceY = 0;
+	/** which faces each opaque buffer holds, see {@link LodQuadBuilder#getOpaqueBufferFaces} */
+	private int[] opaqueBufferFaces = new int[0];
 	private IDhApiVertexBufferWrapper[] vboTransparentWrappers;
 	private IDhApiVertexBufferWrapper[] vboWithoutSsaoWrappers;
 	
@@ -146,50 +144,54 @@ public class LodBufferContainer implements IDhApiTerrainBufferContainer, AutoClo
 	//==============//
 	//region
 	
-	public void setOpaqueBufferFaces(EDhDirection[] opaqueBufferFaces, int highestDownFaceY)
-	{
-		this.opaqueBufferFaces = opaqueBufferFaces;
-		this.highestDownFaceY = highestDownFaceY;
-	}
+	public void setOpaqueBufferFaces(int[] opaqueBufferFaces) { this.opaqueBufferFaces = opaqueBufferFaces; }
 	
 	/**
 	 * Drops the opaque buffers that only hold faces pointing away from the camera,
 	 * the GPU would back-face cull all of them. <br>
 	 * Transparent buffers are never dropped since Iris draws them double sided.
 	 */
-	public void updateVisibleFaces(boolean cullFaces, double camX, double camY, double camZ)
+	public void updateVisibleFaces(boolean cullFaces, double camX, double camZ)
 	{
+		this.visibleOpaqueWrappers = this.vboOpaqueWrappers;
+		if (!cullFaces || this.opaqueBufferFaces.length != this.vboOpaqueWrappers.length)
+		{
+			return;
+		}
+		
+		int visibleFaces = getVisibleFaces(this.pos, camX, camZ);
 		int visibleCount = 0;
 		IDhApiVertexBufferWrapper[] visibleWrappers = new IDhApiVertexBufferWrapper[this.vboOpaqueWrappers.length];
 		for (int i = 0; i < this.vboOpaqueWrappers.length; i++)
 		{
-			if (!cullFaces
-				|| i >= this.opaqueBufferFaces.length
-				|| this.canFaceCamera(this.opaqueBufferFaces[i], camX, camY, camZ))
+			if ((this.opaqueBufferFaces[i] & visibleFaces) != 0)
 			{
 				visibleWrappers[visibleCount++] = this.vboOpaqueWrappers[i];
 			}
 		}
-		this.visibleOpaqueWrappers = (visibleCount == visibleWrappers.length) ? this.vboOpaqueWrappers : Arrays.copyOf(visibleWrappers, visibleCount);
-	}
-	private boolean canFaceCamera(@Nullable EDhDirection face, double camX, double camY, double camZ)
-	{
-		if (face == null)
-		{
-			return true;
-		}
 		
-		// the extra block covers view bobbing
-		int maxOffset = DhSectionPos.getBlockWidth(this.pos) + 1;
-		switch (face)
+		if (visibleCount != visibleWrappers.length)
 		{
-			case DOWN: return camY < this.minCornerBlockPos.y + this.highestDownFaceY + 1;
-			case NORTH: return camZ < this.minCornerBlockPos.z + maxOffset;
-			case SOUTH: return camZ > this.minCornerBlockPos.z - 1;
-			case WEST: return camX < this.minCornerBlockPos.x + maxOffset;
-			case EAST: return camX > this.minCornerBlockPos.x - 1;
-			default: return true;
+			this.visibleOpaqueWrappers = Arrays.copyOf(visibleWrappers, visibleCount);
 		}
+	}
+	/**
+	 * Down faces always count as visible, otherwise landing after a flight would add a draw call to every section.
+	 * @return the faces that can point at the camera, see {@link LodQuadBuilder#getOpaqueBufferFaces} for the bits
+	 */
+	public static int getVisibleFaces(long pos, double camX, double camZ)
+	{
+		int minX = DhSectionPos.getMinCornerBlockX(pos);
+		int minZ = DhSectionPos.getMinCornerBlockZ(pos);
+		// the extra block covers view bobbing
+		int maxOffset = DhSectionPos.getBlockWidth(pos) + 1;
+		
+		int faces = LodQuadBuilder.MODEL_FACES_BIT | (1 << EDhDirection.UP.faceIndex) | (1 << EDhDirection.DOWN.faceIndex);
+		if (camZ < minZ + maxOffset) { faces |= 1 << EDhDirection.NORTH.faceIndex; }
+		if (camZ > minZ - 1) { faces |= 1 << EDhDirection.SOUTH.faceIndex; }
+		if (camX < minX + maxOffset) { faces |= 1 << EDhDirection.WEST.faceIndex; }
+		if (camX > minX - 1) { faces |= 1 << EDhDirection.EAST.faceIndex; }
+		return faces;
 	}
 	
 	//endregion

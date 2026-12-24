@@ -40,6 +40,7 @@ import com.seibel.distanthorizons.core.logging.DhLogger;
 import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
 import com.seibel.distanthorizons.core.pos.blockPos.DhBlockPos2D;
 import com.seibel.distanthorizons.core.pos.DhSectionPos;
+import com.seibel.distanthorizons.core.pos.blockPos.DhBlockPos;
 import com.seibel.distanthorizons.core.render.renderer.DebugWireframeHandler;
 import com.seibel.distanthorizons.core.render.renderer.IDebugRenderable;
 import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.LodBufferContainer;
@@ -108,8 +109,7 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 	 */
 	private Runnable getAndBuildRenderDataRunnable = null;
 	/** passed to {@link #uploadToGpuAsync} on the same thread, its signature is kept for mixins */
-	private volatile EDhDirection[] pendingOpaqueBufferFaces = new EDhDirection[0];
-	private volatile int pendingHighestDownFaceY = 0;
+	private volatile int[] pendingOpaqueBufferFaces = new int[0];
 	
 	
 	
@@ -196,13 +196,19 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 						PhantomArrayListCheckout transparentCheckout = LodQuadBuilder.ARRAY_LIST_POOL.checkoutByteBuffers(3);
 						PhantomArrayListCheckout withoutSsaoCheckout = LodQuadBuilder.ARRAY_LIST_POOL.checkoutByteBuffers(3);
 						
+						// group the faces by what the player can see from here
+						if (MC.playerExists())
+						{
+							DhBlockPos playerPos = MC.getPlayerBlockPos();
+							lodQuadBuilder.setVisibleFaces(LodBufferContainer.getVisibleFaces(this.pos, playerPos.getX(), playerPos.getZ()));
+						}
+						
 						// create CPU vertex buffers
 						ArrayList<ByteBuffer> opaqueBuffers = lodQuadBuilder.makeOpaqueVertexBuffers(opaqueCheckout);
 						ArrayList<ByteBuffer> transparentBuffers = lodQuadBuilder.makeTransparentVertexBuffers(transparentCheckout);
 						ArrayList<ByteBuffer> withoutSsaoBuffers = lodQuadBuilder.makeWithoutSsaoVertexBuffers(withoutSsaoCheckout);
 						
 						this.pendingOpaqueBufferFaces = lodQuadBuilder.getOpaqueBufferFaces();
-						this.pendingHighestDownFaceY = lodQuadBuilder.getHighestOpaqueDownFaceY();
 						
 						// uploading will primarily happen on the render thread
 						this.uploadToGpuAsync(future, opaqueBuffers, transparentBuffers, withoutSsaoBuffers, lodQuadBuilder.getVertexFormat())
@@ -417,8 +423,7 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 		EDhApiTerrainVertexFormat vertexFormat)
 	{
 		// read now, the next build may have started by the time the upload finishes
-		EDhDirection[] opaqueBufferFaces = this.pendingOpaqueBufferFaces;
-		int highestDownFaceY = this.pendingHighestDownFaceY;
+		int[] opaqueBufferFaces = this.pendingOpaqueBufferFaces;
 		
 		CompletableFuture<LodBufferContainer> uploadFuture = LodBufferContainer.tryMakeAndUploadBuffersAsync(
 			this.pos, this.clientLevelWrapper, 
@@ -460,7 +465,7 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 					return;
 				}
 				
-				bufferContainer.setOpaqueBufferFaces(opaqueBufferFaces, highestDownFaceY);
+				bufferContainer.setOpaqueBufferFaces(opaqueBufferFaces);
 				
 				// close the old container
 				LodBufferContainer oldContainer = this.renderBufferContainer;

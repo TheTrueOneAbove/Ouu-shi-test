@@ -152,10 +152,14 @@ public class LodQuadBuilder implements AutoCloseable
 	private EDhApiDebugRendering debugRenderingMode;
 	private EDhApiGrassSideRendering grassSideRenderingMode;
 	
-	/** bigger sections get a buffer per face direction, smaller ones aren't worth the extra draw calls */
+	/** bigger sections get a separate buffer for hidden faces, smaller ones aren't worth the extra draw call */
 	private static final int MIN_QUADS_TO_SPLIT_FACES = 4000;
-	/** the direction each opaque buffer faces, null if it holds several or models */
-	private final ArrayList<EDhDirection> opaqueBufferFaces = new ArrayList<>();
+	/** the bit after the face directions, models can face anywhere */
+	public static final int MODEL_FACES_BIT = 1 << 6;
+	/** which faces each opaque buffer holds, one bit per {@link EDhDirection#faceIndex} and {@link #MODEL_FACES_BIT} */
+	private final ArrayList<Integer> opaqueBufferFaces = new ArrayList<>();
+	/** faces to put in their own opaque buffer, same bits */
+	private int hiddenFaces = 0;
 	
 	private int premergeCount = 0;
 	private EDhApiTerrainVertexFormat vertexFormat;
@@ -197,6 +201,7 @@ public class LodQuadBuilder implements AutoCloseable
 		this.vertexFormat = renderDefinition.getTerrainVertexFormat();
 		
 		this.premergeCount = 0;
+		this.hiddenFaces = 0;
 	}
 	
 	//endregion
@@ -453,74 +458,75 @@ public class LodQuadBuilder implements AutoCloseable
 		ArrayList<ByteBuffer> byteBufferList = new ArrayList<>(3);
 		
 		boolean isOpaque = (quadList == this.opaqueQuads);
-		boolean splitFaces = isOpaque && this.getCurrentOpaqueQuadsCount() > MIN_QUADS_TO_SPLIT_FACES;
+		int hiddenFaces = (isOpaque && this.getCurrentOpaqueQuadsCount() > MIN_QUADS_TO_SPLIT_FACES) ? this.hiddenFaces : 0;
 		if (isOpaque)
 		{
 			this.opaqueBufferFaces.clear();
 		}
 		
-		int remainingQuads = modelQuadList.size();
-		for (ArrayList<BufferQuad> quads : quadList)
+		// the faces that can be seen (and the models), then the hidden ones
+		for (int hidden = 0; hidden <= 1; hidden++)
 		{
-			remainingQuads += quads.size();
-		}
-		
-		ByteBuffer buffer = null;
-		// the box face directions, then the model quads
-		for (int listIndex = 0; listIndex <= quadList.length; listIndex++)
-		{
-			ArrayList<BufferQuad> quads = (listIndex < quadList.length) ? quadList[listIndex] : modelQuadList;
-			
-			// ignore empty directions
-			if (quads.isEmpty())
+			int groupFaces = 0;
+			int remainingQuads = 0;
+			for (int listIndex = 0; listIndex <= quadList.length; listIndex++)
 			{
-				continue;
-			}
-			
-			if (splitFaces)
-			{
-				buffer = null;
-			}
-			
-			// put all the quads in this direction into the buffer
-			for (int quadIndex = 0; quadIndex < quads.size(); quadIndex++)
-			{
-				// if this is the first iteration or the buffer is full, 
-				// create a new buffer
-				if (buffer == null 
-					|| buffer.remaining() < this.vertexFormat.bytesPerVertex * 4)
+				int quadCount = ((listIndex < quadList.length) ? quadList[listIndex] : modelQuadList).size();
+				if (((hiddenFaces >> listIndex) & 1) == hidden && quadCount != 0)
 				{
-					int quadsLeft = splitFaces ? (quads.size() - quadIndex) : remainingQuads;
-					int byteBufferSize = getStagingBufferByteSize((long) quadsLeft * this.vertexFormat.bytesPerVertex * 4);
-					
-					if ((byteBufferList.size() + 1) > checkout.getByteBufferWrapperCount())
-					{
-						ByteBufferCheckoutWrapper wrapper = new ByteBufferCheckoutWrapper(byteBufferSize);
-						checkout.addByteBufferWrapper(wrapper);
-						buffer = wrapper.buffer;
-					}
-					else
-					{
-						buffer = checkout.getByteBuffer(byteBufferList.size(), byteBufferSize);
-					}
-					
-					byteBufferList.add(buffer);
-					if (isOpaque)
-					{
-						// face indices match the enum's order
-						this.opaqueBufferFaces.add((splitFaces && listIndex < quadList.length) ? EDhDirection.values()[listIndex] : null);
-					}
+					groupFaces |= (1 << listIndex);
+					remainingQuads += quadCount;
+				}
+			}
+			
+			ByteBuffer buffer = null;
+			// the box face directions, then the model quads
+			for (int listIndex = 0; listIndex <= quadList.length; listIndex++)
+			{
+				// ignore empty directions and the other group's
+				if (((groupFaces >> listIndex) & 1) == 0)
+				{
+					continue;
 				}
 				
-				this.putQuad(buffer, quads.get(quadIndex));
-				remainingQuads--;
+				// put all the quads in this direction into the buffer
+				ArrayList<BufferQuad> quads = (listIndex < quadList.length) ? quadList[listIndex] : modelQuadList;
+				for (int quadIndex = 0; quadIndex < quads.size(); quadIndex++)
+				{
+					// if this is the first iteration or the buffer is full, 
+					// create a new buffer
+					if (buffer == null 
+						|| buffer.remaining() < this.vertexFormat.bytesPerVertex * 4)
+					{
+						int byteBufferSize = getStagingBufferByteSize((long) remainingQuads * this.vertexFormat.bytesPerVertex * 4);
+						if ((byteBufferList.size() + 1) > checkout.getByteBufferWrapperCount())
+						{
+							ByteBufferCheckoutWrapper wrapper = new ByteBufferCheckoutWrapper(byteBufferSize);
+							checkout.addByteBufferWrapper(wrapper);
+							buffer = wrapper.buffer;
+						}
+						else
+						{
+							buffer = checkout.getByteBuffer(byteBufferList.size(), byteBufferSize);
+						}
+						
+						byteBufferList.add(buffer);
+						if (isOpaque)
+						{
+							this.opaqueBufferFaces.add(groupFaces);
+						}
+					}
+					
+					this.putQuad(buffer, quads.get(quadIndex));
+					remainingQuads--;
+				}
 			}
 		}
 		
 		// rewind all the buffers so they can be read from
 		for (int i = 0; i < byteBufferList.size(); i++)
 		{
-			buffer = byteBufferList.get(i);
+			ByteBuffer buffer = byteBufferList.get(i);
 			buffer.limit(buffer.position());
 			buffer.rewind();
 		}
@@ -784,18 +790,10 @@ public class LodQuadBuilder implements AutoCloseable
 			&& this.vertexFormat == EDhApiTerrainVertexFormat.POS_META_COLOR_MATERIAL_NORMAL_TEXTURE_OFFSET;
 	}
 	
-	/** matches the buffers from the last {@link #makeOpaqueVertexBuffers}, null entries can face any direction */
-	public EDhDirection[] getOpaqueBufferFaces() { return this.opaqueBufferFaces.toArray(new EDhDirection[0]); }
-	/** relative to the level's lowest Y */
-	public int getHighestOpaqueDownFaceY()
-	{
-		int maxY = 0;
-		for (BufferQuad quad : this.opaqueQuads[EDhDirection.DOWN.faceIndex])
-		{
-			maxY = Math.max(maxY, quad.y);
-		}
-		return maxY;
-	}
+	/** @param visibleFaces the faces that can be seen right now, only affects how the quads are grouped */
+	public void setVisibleFaces(int visibleFaces) { this.hiddenFaces = ~visibleFaces & (MODEL_FACES_BIT - 1); }
+	/** matches the buffers from the last {@link #makeOpaqueVertexBuffers} */
+	public int[] getOpaqueBufferFaces() { return this.opaqueBufferFaces.stream().mapToInt(Integer::intValue).toArray(); }
 	
 	public int getCurrentOpaqueQuadsCount()
 	{
