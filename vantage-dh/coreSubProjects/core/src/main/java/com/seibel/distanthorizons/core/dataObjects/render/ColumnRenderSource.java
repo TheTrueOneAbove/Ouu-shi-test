@@ -34,9 +34,8 @@ import com.seibel.distanthorizons.core.util.RenderDataPointUtil;
 import com.seibel.distanthorizons.core.util.RenderDataPointAttributeUtil;
 import com.seibel.distanthorizons.core.config.Config;
 import it.unimi.dsi.fastutil.bytes.ByteArrayList;
-import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
-import it.unimi.dsi.fastutil.shorts.ShortArrayList;
 import com.seibel.distanthorizons.core.logging.DhLogger;
 import org.jetbrains.annotations.Nullable;
 
@@ -87,12 +86,12 @@ public class ColumnRenderSource extends AbstractPhantomArrayList
 	/** 1 for columns that don't draw block models */
 	private final ByteArrayList modelsDisabledByColumn;
 	/**
-	 * Palette index -> {@link BlockRenderRegistry} set id. <br>
-	 * Index {@link BlockRenderRegistry#FLAT_SET_ID} is always the flat set.
+	 * Palette index -> block ID and {@link BlockRenderRegistry} set id. <br>
+	 * Index 0 is always the flat set with block ID 0.
 	 */
-	private final ShortArrayList setPalette = new ShortArrayList();
-	/** set id -> palette index */
-	private final Int2IntOpenHashMap paletteIndexBySetId = new Int2IntOpenHashMap();
+	private final LongArrayList palette = new LongArrayList();
+	/** palette entry -> palette index */
+	private final Long2IntOpenHashMap paletteIndexByEntry = new Long2IntOpenHashMap();
 	private final boolean storesSetIds;
 	private final boolean usesTextures;
 	
@@ -150,8 +149,8 @@ public class ColumnRenderSource extends AbstractPhantomArrayList
 		this.usesTextures = texturedLodsEnabledAtDetailLevel(this.getDataDetailLevel());
 		this.storesSetIds = this.usesTextures
 			|| BlockRenderRegistry.modelsDrawnAtDetailLevel(this.getDataDetailLevel(), renderDefinition);
-		this.setPalette.add(BlockRenderRegistry.FLAT_SET_ID);
-		this.paletteIndexBySetId.put(BlockRenderRegistry.FLAT_SET_ID, 0);
+		this.palette.add(BlockRenderRegistry.FLAT_SET_ID);
+		this.paletteIndexByEntry.put(BlockRenderRegistry.FLAT_SET_ID, 0);
 		
 		this.attributeContainer = this.pooledArraysCheckout.getByteArray(0, maxDatapointCount * RenderDataPointAttributeUtil.RECORD_SIZE_IN_BYTES);
 		this.modelsDisabledByColumn = this.pooledArraysCheckout.getByteArray(1, columnCount);
@@ -218,13 +217,15 @@ public class ColumnRenderSource extends AbstractPhantomArrayList
 	public void disableModelsInColumn(int posX, int posZ) { this.modelsDisabledByColumn.set(this.getColumnIndex(posX, posZ), (byte) 1); }
 	public boolean columnDrawsModels(int posX, int posZ) { return this.modelsDisabledByColumn.getByte(this.getColumnIndex(posX, posZ)) == 0; }
 	
-	public int getPaletteSize() { return this.setPalette.size(); }
-	public int getPaletteSetId(int paletteIndex) { return this.setPalette.getShort(paletteIndex) & 0xFFFF; }
-	
-	/** Sets the set id and fluid data for the given data point */
-	public void setDataPointAttributes(int posX, int posZ, int verticalIndex, short setId, int fluidAmount, boolean waterlogged)
+	public int getPaletteSize() { return this.palette.size(); }
+	public int getPaletteSetId(int paletteIndex) { return (int) (this.palette.getLong(paletteIndex) & 0xFFFF); }
+	/** the palette can grow while a build is running */
+	public int getPaletteBlockId(int paletteIndex) { return (paletteIndex < this.palette.size()) ? (int) (this.palette.getLong(paletteIndex) >> 16) : 0; }
+
+	/** Sets the set id, block ID and fluid data for the given data point */
+	public void setDataPointAttributes(int posX, int posZ, int verticalIndex, short setId, int blockId, int fluidAmount, boolean waterlogged)
 	{
-		int paletteIndex = this.getOrAddPaletteIndex(setId);
+		int paletteIndex = this.getOrAddPaletteIndex(setId, blockId);
 		RenderDataPointAttributeUtil.setRecord(this.attributeContainer, this.getAttributeOffset(posX, posZ, verticalIndex), paletteIndex, fluidAmount, waterlogged);
 	}
 	
@@ -237,15 +238,16 @@ public class ColumnRenderSource extends AbstractPhantomArrayList
 	public boolean isDataPointWaterlogged(int posX, int posZ, int verticalIndex)
 	{ return RenderDataPointAttributeUtil.isWaterlogged(this.attributeContainer, this.getAttributeOffset(posX, posZ, verticalIndex)); }
 	
-	private int getOrAddPaletteIndex(short setId)
+	private int getOrAddPaletteIndex(short setId, int blockId)
 	{
-		// the registry has at most 65,536 sets, so indices fit in 2 bytes
-		int paletteIndex = this.paletteIndexBySetId.getOrDefault(setId, -1);
+		// 65,536 set and block ID pairs fit in 2 byte indices
+		long paletteEntry = ((long) blockId << 16) | (setId & 0xFFFF);
+		int paletteIndex = this.paletteIndexByEntry.getOrDefault(paletteEntry, -1);
 		if (paletteIndex == -1)
 		{
-			paletteIndex = this.setPalette.size();
-			this.setPalette.add(setId);
-			this.paletteIndexBySetId.put(setId, paletteIndex);
+			paletteIndex = this.palette.size();
+			this.palette.add(paletteEntry);
+			this.paletteIndexByEntry.put(paletteEntry, paletteIndex);
 		}
 		return paletteIndex;
 	}

@@ -76,6 +76,9 @@ public class GeneratedFullDataSourceProvider extends FullDataSourceProviderV2 im
 	
 	private final ConcurrentHashMap<Long, CompletableFuture<DataSourceRetrievalResult>> queuedRetrievalFutureByPos = new ConcurrentHashMap<>();
 	
+	/** Vantage: finished positions the generator left empty (IE outside the world border), nothing is saved for them */
+	private final Set<Long> generatedEmptyPosSet = ConcurrentHashMap.newKeySet();
+	
 	
 	
 	//=============//
@@ -146,6 +149,15 @@ public class GeneratedFullDataSourceProvider extends FullDataSourceProviderV2 im
 			{
 				LodUtil.assertTrue(genTaskResult.dataSource != null, "Successful retrieval object should have a datasource.");
 				
+				if (hasGeneratedColumn(genTaskResult.dataSource))
+				{
+					this.generatedEmptyPosSet.remove(genPos);
+				}
+				else
+				{
+					this.generatedEmptyPosSet.add(genPos);
+				}
+				
 				this.dataUpdater.updateDataSource(genTaskResult.dataSource);
 				
 				// synchronized to prevent a rare issue where the world generator is being shut down while this listener is firing
@@ -180,6 +192,21 @@ public class GeneratedFullDataSourceProvider extends FullDataSourceProviderV2 im
 			this.queuedRetrievalFutureByPos.remove(genPos);
 		}
 	}
+	
+	private static boolean hasGeneratedColumn(FullDataSourceV2 dataSource)
+	{
+		for (int i = 0; i < dataSource.columnGenerationSteps.size(); i++)
+		{
+			if (dataSource.columnGenerationSteps.getByte(i) != EDhApiWorldGenerationStep.EMPTY.value)
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+	
+	/** @return true if generating this position finished without any terrain */
+	public boolean isGeneratedEmpty(long pos) { return this.generatedEmptyPosSet.contains(pos); }
 	
 	//endregion events
 	

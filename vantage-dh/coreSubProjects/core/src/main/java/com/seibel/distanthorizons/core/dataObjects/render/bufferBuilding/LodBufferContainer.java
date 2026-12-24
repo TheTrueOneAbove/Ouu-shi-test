@@ -26,8 +26,10 @@ import com.seibel.distanthorizons.api.interfaces.render.renderDef.objects.IDhApi
 import com.seibel.distanthorizons.api.objects.math.DhApiVec3i;
 import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector;
 import com.seibel.distanthorizons.core.enums.EDhDirection;
+import com.seibel.distanthorizons.core.enums.MinecraftTextFormat;
 import com.seibel.distanthorizons.core.logging.DhLogger;
 import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
+import com.seibel.distanthorizons.core.logging.f3.F3Screen;
 import com.seibel.distanthorizons.core.pos.DhSectionPos;
 import com.seibel.distanthorizons.core.pos.blockPos.DhBlockPos;
 import com.seibel.distanthorizons.core.render.RenderThreadTaskHandler;
@@ -39,12 +41,14 @@ import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IMinecraftRen
 import com.seibel.distanthorizons.api.interfaces.render.renderDef.objects.IDhApiTerrainContainerUniformBufferWrapper;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.IClientLevelWrapper;
 import com.seibel.distanthorizons.coreapi.DependencyInjection.OverrideInjector;
+import com.seibel.distanthorizons.coreapi.util.StringUtil;
 import org.jetbrains.annotations.Nullable;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Java representation of one or more OpenGL buffers for rendering.
@@ -59,6 +63,11 @@ public class LodBufferContainer implements IDhApiTerrainBufferContainer, AutoClo
 	private static final IMinecraftRenderWrapper MC_RENDER = SingletonInjector.INSTANCE.get(IMinecraftRenderWrapper.class);
 	
 	public static final PhantomArrayListPool ARRAY_LIST_POOL = new PhantomArrayListPool("LodBufferContainer");
+
+	/** F3 totals of every uploaded container */
+	private static final AtomicLong TOTAL_BYTE_COUNT = new AtomicLong();
+	private static final AtomicLong TOTAL_QUAD_COUNT = new AtomicLong();
+	private static final AtomicLong TOTAL_BUFFER_COUNT = new AtomicLong();
 	
 	
 	/** the position closest to minimum X/Z infinity and the level's lowest Y */
@@ -67,6 +76,12 @@ public class LodBufferContainer implements IDhApiTerrainBufferContainer, AutoClo
 	private final EDhApiTerrainVertexFormat vertexFormat;
 	
 	public boolean buffersUploaded = false;
+
+	/** this container's part of the F3 totals */
+	private long byteCount = 0;
+	private long quadCount = 0;
+	private int bufferCount = 0;
+	private boolean countedInTotals = false;
 	
 	/**
 	 * final since this whole object would need to be recreated
@@ -133,6 +148,16 @@ public class LodBufferContainer implements IDhApiTerrainBufferContainer, AutoClo
 	{
 		return this.renderDef != renderDefinition
 			|| this.vertexFormat != renderDefinition.getTerrainVertexFormat();
+	}
+
+	public static String getDebugMenuString()
+	{
+		String y = MinecraftTextFormat.YELLOW;
+		String cf = MinecraftTextFormat.CLEAR_FORMATTING;
+
+		return "LOD Buffers: "+y+F3Screen.NUMBER_FORMAT.format(TOTAL_BUFFER_COUNT.get())+cf
+			+", Quads: "+y+F3Screen.NUMBER_FORMAT.format(TOTAL_QUAD_COUNT.get())+cf
+			+", VRAM: "+y+StringUtil.convertBytesToHumanReadable(TOTAL_BYTE_COUNT.get())+cf;
 	}
 	
 	//endregion
@@ -203,6 +228,32 @@ public class LodBufferContainer implements IDhApiTerrainBufferContainer, AutoClo
 	//==================//
 	//region
 	
+	private void addBufferSizes(ArrayList<ByteBuffer> vertexBuffers)
+	{
+		for (ByteBuffer vertexBuffer : vertexBuffers)
+		{
+			int bufferByteCount = vertexBuffer.limit() - vertexBuffer.position();
+			this.byteCount += bufferByteCount;
+			// 4 vertices per quad
+			this.quadCount += (bufferByteCount / this.vertexFormat.bytesPerVertex) / 4;
+			this.bufferCount++;
+		}
+	}
+	private synchronized void updateTotals(boolean add)
+	{
+		// close can run without a counted upload
+		if (this.countedInTotals == add)
+		{
+			return;
+		}
+		this.countedInTotals = add;
+
+		long sign = add ? 1 : -1;
+		TOTAL_BYTE_COUNT.addAndGet(sign * this.byteCount);
+		TOTAL_QUAD_COUNT.addAndGet(sign * this.quadCount);
+		TOTAL_BUFFER_COUNT.addAndGet(sign * this.bufferCount);
+	}
+
 	/** Should be run on a DH thread. */
 	public static CompletableFuture<LodBufferContainer> tryMakeAndUploadBuffersAsync(
 		long pos, IClientLevelWrapper clientLevelWrapper,
@@ -227,6 +278,11 @@ public class LodBufferContainer implements IDhApiTerrainBufferContainer, AutoClo
 			clientLevelWrapper.getMinHeight(),
 			DhSectionPos.getMinCornerBlockZ(pos));
 		LodBufferContainer bufferContainer = new LodBufferContainer(pos, minCornerBlockPos, vertexFormat);
+
+		// for the F3 totals
+		bufferContainer.addBufferSizes(opaqueBuffers);
+		bufferContainer.addBufferSizes(transparentBuffers);
+		bufferContainer.addBufferSizes(withoutSsaoBuffers);
 		
 		// update arrays to contain buffers
 		bufferContainer.vboOpaqueWrappers = resizeWrapperArray(bufferContainer.vboOpaqueWrappers, opaqueBuffers.size());
@@ -335,6 +391,7 @@ public class LodBufferContainer implements IDhApiTerrainBufferContainer, AutoClo
 			{
 				// upload success //
 				bufferContainer.buffersUploaded = true;
+				bufferContainer.updateTotals(true);
 				future.complete(bufferContainer);
 			});
 		});
@@ -587,6 +644,7 @@ public class LodBufferContainer implements IDhApiTerrainBufferContainer, AutoClo
 	public void close()
 	{
 		this.buffersUploaded = false;
+		this.updateTotals(false);
 		
 		RenderThreadTaskHandler.INSTANCE.queueRunningOnRenderThread("LodBufferContainer Close", () -> 
 		{

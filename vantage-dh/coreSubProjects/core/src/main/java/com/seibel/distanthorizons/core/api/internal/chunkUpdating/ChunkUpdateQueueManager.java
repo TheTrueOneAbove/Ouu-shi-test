@@ -15,6 +15,7 @@ import com.seibel.distanthorizons.core.pos.DhChunkPos;
 import com.seibel.distanthorizons.core.pos.blockPos.DhBlockPosMutable;
 import com.seibel.distanthorizons.core.util.LodUtil;
 import com.seibel.distanthorizons.core.util.ThreadUtil;
+import com.seibel.distanthorizons.core.util.threading.PriorityTaskPicker;
 import com.seibel.distanthorizons.core.util.threading.ThreadPoolUtil;
 import com.seibel.distanthorizons.core.world.EWorldEnvironment;
 import com.seibel.distanthorizons.core.logging.DhLogger;
@@ -50,6 +51,9 @@ public class ChunkUpdateQueueManager implements AutoCloseable
 	public static final int MIN_MS_BETWEEN_OVERLOADED_LOG_MESSAGE = 30_000;
 	
 	public static final long UPDATE_DEBOUNCE_NANOS = TimeUnit.MILLISECONDS.toNanos(250);
+	
+	/** limiting task count is needed to prevent infinite task growth if the CPU is overwhelmed */
+	private static final int MAX_EXECUTOR_TASK_COUNT_PER_THREAD = 8;
 	
 	
 	
@@ -89,7 +93,7 @@ public class ChunkUpdateQueueManager implements AutoCloseable
 	//=============//
 	// constructor //
 	//=============//
-	//region
+	//region constructor
 	
 	public ChunkUpdateQueueManager(String levelId)
 	{
@@ -100,14 +104,14 @@ public class ChunkUpdateQueueManager implements AutoCloseable
 		this.queueingThread.execute(this::runQueueingLoop);
 	}
 	
-	//endregion
+	//endregion constructor
 	
 	
 	
 	//==================//
 	// list/set methods //
 	//==================//
-	//region
+	//region list/set methods
 	
 	public boolean contains(DhChunkPos pos) 
 	{ 
@@ -221,26 +225,26 @@ public class ChunkUpdateQueueManager implements AutoCloseable
 		return existingWrapper.copy();
 	}
 	
-	//endregion
+	//endregion list/set methods
 	
 	
 	
 	//=========//
 	// ignores //
 	//=========//
-	//region
+	//region ignores
 	
 	public void addPosToIgnore(DhChunkPos chunkPos) { this.ignoredChunkPosSet.add(chunkPos); }
 	public void removePosToIgnore(DhChunkPos chunkPos) { this.ignoredChunkPosSet.remove(chunkPos); }
 	
-	//endregion
+	//endregion ignores
 	
 	
 	
 	//===================//
 	// update processing //
 	//===================//
-	//region
+	//region update processing
 	
 	private void runQueueingLoop()
 	{
@@ -361,8 +365,15 @@ public class ChunkUpdateQueueManager implements AutoCloseable
 			return;
 		}
 		
-		AbstractExecutorService executor = ThreadPoolUtil.getChunkToLodBuilderExecutor();
+		PriorityTaskPicker.Executor executor = ThreadPoolUtil.getChunkToLodBuilderExecutor();
 		if (executor == null)
+		{
+			return;
+		}
+		
+		// don't let the executor add tasks infinitely
+		// (this can happen when flying around the world faster than the CPU can keep up)
+		if (executor.getQueueSize() > executor.getPoolSize() * MAX_EXECUTOR_TASK_COUNT_PER_THREAD)
 		{
 			return;
 		}
@@ -443,14 +454,14 @@ public class ChunkUpdateQueueManager implements AutoCloseable
 		return neighborChunkList;
 	}
 	
-	//endregion
+	//endregion update processing
 	
 	
 	
 	//==================//
 	// position methods //
 	//==================//
-	//region
+	//region position methods
 	
 	public void setCenter(DhBlockPosMutable newCenter)
 	{
@@ -458,14 +469,14 @@ public class ChunkUpdateQueueManager implements AutoCloseable
 		this.preUpdateQueue.setCenterChunkPos(newCenter);
 	}
 	
-	//endregion
+	//endregion position methods
 	
 	
 	
 	//=========//
 	// F3 Menu //
 	//=========//
-	//region
+	//region F3 Menu
 	
 	public String getDebugMenuString()
 	{
@@ -483,19 +494,19 @@ public class ChunkUpdateQueueManager implements AutoCloseable
 		return "Queued chunk updates: "+"("+y+preUpdatingCountStr+cf+" + "+o+updatingCountStr+cf+") ["+queuedCountStr+"/"+maxUpdateCountStr+"]";
 	}
 	
-	//endregion
+	//endregion F3 Menu
 	
 	
 	
 	//================//
 	// base overrides //
 	//================//
-	//region
+	//region base overrides
 	
 	@Override
 	public void close() { this.queueingThread.shutdownNow(); }
 	
-	//endregion
+	//endregion base overrides
 	
 	
 	

@@ -20,13 +20,17 @@
 package com.seibel.distanthorizons.core.render.QuadTree;
 
 import com.seibel.distanthorizons.api.enums.config.EDhApiMaxHorizontalResolution;
+import com.seibel.distanthorizons.api.enums.rendering.EDhApiTerrainVertexFormat;
 import com.seibel.distanthorizons.api.interfaces.render.IDhApiCustomRenderRegister;
+import com.seibel.distanthorizons.api.interfaces.render.renderDef.AbstractDhApiRenderDefinition;
 import com.seibel.distanthorizons.api.interfaces.render.renderDef.IDhApiDebugWireframeRenderer;
 import com.seibel.distanthorizons.core.config.Config;
 import com.seibel.distanthorizons.core.config.listeners.IConfigListener;
 import com.seibel.distanthorizons.core.dataObjects.fullData.sources.FullDataSourceV2;
+import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.LodQuadBuilder;
 import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector;
 import com.seibel.distanthorizons.core.enums.EDhDirection;
+import com.seibel.distanthorizons.core.file.fullDatafile.GeneratedFullDataSourceProvider;
 import com.seibel.distanthorizons.core.file.fullDatafile.V2.FullDataSourceProviderV2;
 import com.seibel.distanthorizons.core.file.fullDatafile.V2.FullDataUpdatePropagatorV2;
 import com.seibel.distanthorizons.core.generation.tasks.DataSourceRetrievalResult;
@@ -51,6 +55,7 @@ import com.seibel.distanthorizons.core.util.objects.quadTree.QuadNode;
 import com.seibel.distanthorizons.core.util.objects.quadTree.QuadTree;
 import com.seibel.distanthorizons.core.util.threading.PriorityTaskPicker;
 import com.seibel.distanthorizons.core.util.threading.ThreadPoolUtil;
+import com.seibel.distanthorizons.coreapi.DependencyInjection.OverrideInjector;
 import com.seibel.distanthorizons.coreapi.util.MathUtil;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import it.unimi.dsi.fastutil.longs.LongIterator;
@@ -124,6 +129,13 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 	 * Stored as an absolute detail level (ie lowest numerical value is 0)
 	 */
 	private byte minRootRenderDetailLevel;
+	
+	/** Vantage: older vertex formats can't draw the big far sections, a larger radius would need millions of small ones */
+	private static final int OLD_FORMAT_MAX_BLOCK_RADIUS = 65_536 * LodUtil.CHUNK_WIDTH;
+	/** updated each tick since the vertex format changes when shaders are toggled */
+	private int maxRenderBlockRadius = Integer.MAX_VALUE;
+	/** section detail level, bigger sections never get buffers with the current vertex format */
+	private int lowestRenderableSectionDetailLevel = Integer.MAX_VALUE;
 	
 	/** used to calculate when a detail drop will occur */
 	private double detailDropOffDistanceUnit;
@@ -337,7 +349,7 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 			LodUtil.assertTrue(rootNode != null, "All root nodes should have been created by this point.");
 			this.recursivelyUpdateRenderSectionNode(
 				playerPos, 
-				rootNode, null, rootNode, rootNode.sectionPos);
+				rootNode, null, rootNode, rootNode.sectionPos, false);
 		}
 		
 		//endregion
@@ -488,7 +500,7 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 			this.queueThreadRunningRef.set(true); // don't run multiple threads at once
 			
 			// needs to be called outside the queue thread to prevent concurrency issues
-			ArrayList<QuadNode<LodRenderSection>> worldGenNodes = this.tickNodeHolder.getWorldGenNodesNearToFar(playerPos);
+			ArrayList<QuadNode<LodRenderSection>> worldGenNodes = this.tickNodeHolder.getWorldGenNodesNearToFar(CameraZoom.INSTANCE.getTargetBlockPos(playerPos));
 			
 			// running on a separate thread allows for faster loading
 			// of finished LODs
@@ -569,7 +581,8 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		@NotNull QuadNode<LodRenderSection> rootNode, 
 		@Nullable QuadNode<LodRenderSection> parentNode, 
 		@Nullable QuadNode<LodRenderSection> quadNode, 
-		long sectionPos // section pos is needed here since the quad node may be null
+		long sectionPos, // section pos is needed here since the quad node may be null
+		boolean coveredByBiggerNode
 		)
 	{
 		//=====================//
@@ -584,7 +597,7 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		// Skip sections that are out-of-bounds.
 		// If not done some sections will appear and/or generate 
 		// outside the desired render distance
-		if (!this.isSectionPosInBounds(quadNode.sectionPos))
+		if (!this.isInRenderRange(quadNode.sectionPos))
 		{
 			this.tickNodeHolder.addDisableNode(quadNode);
 			this.recursivelyDisableChildNodes(quadNode);
@@ -619,11 +632,14 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 			&& DhSectionPos.getDetailLevel(quadNode.sectionPos) > expectedDetailLevel;
 		
 		// parents load first, except skipped roots
+		// and parents that can't be drawn with this vertex format (their children would wait forever)
 		boolean waitingForParent = (parentNode != null)
 			&& (parentNode != rootNode)
+			&& DhSectionPos.getDetailLevel(parentNode.sectionPos) <= this.lowestRenderableSectionDetailLevel
 			&& !parentNode.value.canRender();
 		
 		if (!rootDetailTooLow
+			&& DhSectionPos.getDetailLevel(quadNode.sectionPos) <= this.lowestRenderableSectionDetailLevel
 			&& !renderSection.gpuUploadInProgress()
 			&& !renderSection.gpuUploadComplete())
 		{
@@ -640,7 +656,7 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		
 		if (DhSectionPos.getDetailLevel(quadNode.sectionPos) > expectedDetailLevel)
 		{
-			return this.onDetailLevelTooLow(playerPos, rootNode, quadNode);
+			return this.onDetailLevelTooLow(playerPos, rootNode, quadNode, coveredByBiggerNode);
 		}
 		// the (expectedDetailLevel-1) fixes corners being cut out due to distance calculations using the LOD center 
 		else if (DhSectionPos.getDetailLevel(quadNode.sectionPos) == expectedDetailLevel 
@@ -670,8 +686,11 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 	private boolean onDetailLevelTooLow(
 		@NotNull DhBlockPos2D playerPos, 
 		@NotNull QuadNode<LodRenderSection> rootNode, 
-		@NotNull QuadNode<LodRenderSection> quadNode)
+		@NotNull QuadNode<LodRenderSection> quadNode,
+		boolean coveredByBiggerNode)
 	{
+		boolean childrenAreCovered = coveredByBiggerNode || quadNode.value.getRenderingEnabled();
+
 		// recursively update each child node
 		int childNodeRenderCount = 0;
 		for (int i = 0; i < 4; i++)
@@ -681,8 +700,17 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 			
 			boolean childCanRender = this.recursivelyUpdateRenderSectionNode(
 				playerPos,
-				rootNode, quadNode, childNode, childPos);
-			if (childCanRender)
+				rootNode, quadNode, childNode, childPos, childrenAreCovered);
+
+			// the child may have just been created
+			childNode = quadNode.getChildByIndex(i);
+			// areas that are already split don't go back to the bigger node
+			if (childrenAreCovered
+				&& this.isWaitingForTerrain(quadNode, childNode))
+			{
+				this.tickNodeHolder.addHiddenWorldGenNode(childNode);
+			}
+			else if (childCanRender)
 			{
 				// node can be rendered
 				childNodeRenderCount++;
@@ -710,11 +738,13 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		}
 		else
 		{
-			boolean nodeCanRender = quadNode.value != null
+			// buffers from before a vertex format change may still be present, but are never drawn
+			boolean nodeCanRender = DhSectionPos.getDetailLevel(quadNode.sectionPos) <= this.lowestRenderableSectionDetailLevel
+									&& quadNode.value != null
 									&& quadNode.value.canRender();
 			if (nodeCanRender)
 			{
-				// not all child positions are loaded yet, this one should be rendered instead
+				// not all children are ready yet, this one should be rendered instead
 				this.tickNodeHolder.addEnableNode(quadNode);
 				this.recursivelyDisableChildNodes(quadNode);
 			}
@@ -725,6 +755,42 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 			
 			return nodeCanRender;
 		}
+	}
+	/** Returns true if the child is missing terrain that can be generated */
+	private boolean isWaitingForTerrain(@NotNull QuadNode<LodRenderSection> parentNode, @NotNull QuadNode<LodRenderSection> childNode)
+	{
+		if (childNode.value == null
+			|| !childNode.value.canRender()
+			|| childNode.value.coversParentTerrain(parentNode.value))
+		{
+			return false;
+		}
+
+		// out of bounds nodes are never drawn
+		if (!this.isInRenderRange(childNode.sectionPos))
+		{
+			return false;
+		}
+		
+		// Vantage: generation finished without terrain (IE outside the world border),
+		// waiting any longer would keep the parent forever
+		if (this.fullDataSourceProvider instanceof GeneratedFullDataSourceProvider
+			&& ((GeneratedFullDataSourceProvider) this.fullDataSourceProvider).isGeneratedEmpty(childNode.sectionPos))
+		{
+			return false;
+		}
+
+		return this.canGenerateSurface(childNode.sectionPos);
+	}
+	private boolean isInRenderRange(long sectionPos)
+	{
+		return this.isSectionPosInBounds(sectionPos)
+			&& DhSectionPos.getChebyshevSignedBlockDistance(sectionPos, this.getCenterBlockPos()) < this.maxRenderBlockRadius;
+	}
+	private boolean canGenerateSurface(long sectionPos)
+	{
+		return this.fullDataSourceProvider.getGeneratorPlan().surfaceGenEnabled
+			&& this.fullDataSourceProvider.isRetrievalAllowed(sectionPos);
 	}
 	
 	/** @return true if the node at this position has uploaded its render data */
@@ -836,13 +902,26 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		}
 		this.sectionsToReload.addAll(positionsToRequeue);
 	}
-	/** parents that are only standing in for their children aren't included */
-	private boolean isNearVisibleReload(DhBlockPos2D playerPos, LodRenderSection section)
+	/**
+	 * parents that are only standing in for their children aren't included,
+	 * the hidden children they're waiting on are, otherwise the parent would stay until those reload
+	 */
+	private boolean isNearVisibleReload(DhBlockPos2D playerPos, LodRenderSection section, HashSet<LodRenderSection> hiddenSections)
 	{
-		return section.canRender()
-			&& section.getRenderingEnabled()
-			&& DhSectionPos.getChebyshevSignedBlockDistance(section.pos, playerPos) < NEAR_RELOAD_BLOCK_DISTANCE
+		if (!section.canRender()
+			|| DhSectionPos.getChebyshevSignedBlockDistance(section.pos, playerPos) >= NEAR_RELOAD_BLOCK_DISTANCE)
+		{
+			return false;
+		}
+		
+		return hiddenSections.contains(section)
+			|| section.getRenderingEnabled()
 			&& DhSectionPos.getDetailLevel(section.pos) <= this.calcExpectedDetailLevel(playerPos, section.pos) + DhSectionPos.SECTION_MINIMUM_DETAIL_LEVEL;
+	}
+	private static boolean isInZoomCone(CameraZoom zoom, DhBlockPos2D playerPos, long pos)
+	{
+		double blockRadius = DhSectionPos.getBlockWidth(pos) * (Math.sqrt(2.0) / 2.0);
+		return zoom.coneIntersectsCircle(playerPos.x, playerPos.z, DhSectionPos.getCenterBlockPosX(pos), DhSectionPos.getCenterBlockPosZ(pos), blockRadius);
 	}
 	private void loadQueuedSections(DhBlockPos2D playerPos, HashSet<LodRenderSection> nodesNeedingLoading)
 	{
@@ -859,22 +938,6 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		ArrayList<LodRenderSection> loadSectionList = new ArrayList<>(nodesNeedingLoading);
 		loadSectionList.sort((LodRenderSection a, LodRenderSection b) ->
 		{
-			// first time loads before reloads
-			boolean aIsReload = a.canRender();
-			boolean bIsReload = b.canRender();
-			if (aIsReload != bIsReload)
-			{
-				return aIsReload ? 1 : -1;
-			}
-			
-			// fill the world with the lowest detail LODs first
-			boolean aFillsWorld = (DhSectionPos.getDetailLevel(a.pos) >= this.treeRootDetailLevel - 1);
-			boolean bFillsWorld = (DhSectionPos.getDetailLevel(b.pos) >= this.treeRootDetailLevel - 1);
-			if (aFillsWorld != bFillsWorld)
-			{
-				return aFillsWorld ? -1 : 1;
-			}
-			
 			int aCenterBlockPosX = DhSectionPos.getCenterBlockPosX(a.pos);
 			int aCenterBlockPosZ = DhSectionPos.getCenterBlockPosZ(a.pos);
 			int bCenterBlockPosX = DhSectionPos.getCenterBlockPosX(b.pos);
@@ -916,6 +979,22 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 				}
 			}
 			
+			// first time loads before reloads
+			boolean aIsReload = a.canRender();
+			boolean bIsReload = b.canRender();
+			if (aIsReload != bIsReload)
+			{
+				return aIsReload ? 1 : -1;
+			}
+			
+			// fill the world with the lowest detail LODs first
+			boolean aFillsWorld = (DhSectionPos.getDetailLevel(a.pos) >= this.treeRootDetailLevel - 1);
+			boolean bFillsWorld = (DhSectionPos.getDetailLevel(b.pos) >= this.treeRootDetailLevel - 1);
+			if (aFillsWorld != bFillsWorld)
+			{
+				return aFillsWorld ? -1 : 1;
+			}
+			
 			// closer parents first so siblings load together
 			int aParentBlockDistance = DhSectionPos.getChebyshevSignedBlockDistance(aParentSectionPos, playerPos);
 			int bParentBlockDistance = DhSectionPos.getChebyshevSignedBlockDistance(bParentSectionPos, playerPos);
@@ -931,10 +1010,15 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		
 		// Vantage: the sort puts reloads last, so while flying first time loads never ran out and
 		// sections near the player kept the stretched low-detail data they started with
+		HashSet<LodRenderSection> hiddenSections = new HashSet<>();
+		for (QuadNode<LodRenderSection> node : this.tickNodeHolder.getHiddenWorldGenNodes())
+		{
+			hiddenSections.add(node.value);
+		}
 		ArrayList<LodRenderSection> nearReloadList = new ArrayList<>();
 		for (LodRenderSection section : loadSectionList)
 		{
-			if (this.isNearVisibleReload(playerPos, section))
+			if (this.isNearVisibleReload(playerPos, section, hiddenSections))
 			{
 				nearReloadList.add(section);
 			}
@@ -954,7 +1038,9 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		{
 			// near reloads are in both lists, the upload check below skips the second one
 			boolean pickNear = nearIndex < nearReloadList.size()
-				&& (this.nearReloadTurn || listIndex >= loadSectionList.size());
+				&& (listIndex >= loadSectionList.size()
+					// zoom cone sections are sorted first and don't share their turns
+					|| (this.nearReloadTurn && !(zoomedIn && isInZoomCone(zoom, playerPos, loadSectionList.get(listIndex).pos))));
 			LodRenderSection renderSection = pickNear ? nearReloadList.get(nearIndex++) : loadSectionList.get(listIndex++);
 			if (!renderSection.gpuUploadInProgress() 
 				&& !renderSection.gpuUploadComplete()
@@ -981,12 +1067,13 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 	private void startQueuedRetrievalTasks(DhBlockPos2D playerPos)
 	{
 		// sort the nodes from nearest to farthest
+		DhBlockPos2D targetPos = CameraZoom.INSTANCE.getTargetBlockPos(playerPos);
 		this.sortedMissingPosList.clear();
 		this.sortedMissingPosList.addAll(this.missingGenerationPosSet);
 		this.sortedMissingPosList.sort((posA, posB) ->
 		{
-			int aDist = DhSectionPos.getManhattanBlockDistance(posA, playerPos);
-			int bDist = DhSectionPos.getManhattanBlockDistance(posB, playerPos);
+			int aDist = DhSectionPos.getManhattanBlockDistance(posA, targetPos);
+			int bDist = DhSectionPos.getManhattanBlockDistance(posB, targetPos);
 			return Integer.compare(aDist, bDist);
 		});
 		
@@ -1337,9 +1424,10 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 	{
 		double blockDistance = playerPos.dist(targetBlockPosX, targetBlockPosZ);
 		
-		// Don't allow zooming for LODs that will be missing child nodes.
+		// Don't allow zooming for LODs with children that can't be generated.
 		// Doing so will cause holes/missing LODs.
-		boolean allowZooming = DhSectionPos.getDetailLevel(targetSectionPos) < FullDataUpdatePropagatorV2.HIGHEST_DOWNSAMPLE_DETAIL_LEVEL;
+		boolean allowZooming = DhSectionPos.getDetailLevel(targetSectionPos) < FullDataUpdatePropagatorV2.HIGHEST_DOWNSAMPLE_DETAIL_LEVEL
+			|| this.canGenerateChildren(targetSectionPos);
 		if (allowZooming)
 		{
 			// LODs visible through a zoomed in camera appear closer than they actually are,
@@ -1356,6 +1444,18 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		
 		return this.calcDetailLevelFromDistance(blockDistance);
 	}
+	private boolean canGenerateChildren(long sectionPos)
+	{
+		for (int i = 0; i < 4; i++)
+		{
+			if (!this.canGenerateSurface(DhSectionPos.getChildByIndex(sectionPos, i)))
+			{
+				return false;
+			}
+		}
+
+		return true;
+	}
 	
 	private void updateDetailLevelVariables()
 	{
@@ -1367,14 +1467,30 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 		
 		this.maxLeafRenderDetailLevel = Config.Client.Advanced.Graphics.Quality.maxHorizontalResolution.get().detailLevel;
 		
+		AbstractDhApiRenderDefinition renderDef = OverrideInjector.INSTANCE.get(AbstractDhApiRenderDefinition.class);
+		
+		byte lowestRenderableDetailLevel = LodQuadBuilder.getLowestRenderableDetailLevel(renderDef.getTerrainVertexFormat());
+		this.lowestRenderableSectionDetailLevel = lowestRenderableDetailLevel + DhSectionPos.SECTION_BLOCK_DETAIL_LEVEL;
+		this.maxRenderBlockRadius = (lowestRenderableDetailLevel == LodQuadBuilder.MAX_BLOCK_POSITION_SHORT_DETAIL_LEVEL)
+			? OLD_FORMAT_MAX_BLOCK_RADIUS
+			: Integer.MAX_VALUE;
+		
+		byte lowestSupportedDetailLevel = getLowestSupportedDetailLevel();
+		// convert from absolute to relative detail level
+		lowestSupportedDetailLevel -= DhSectionPos.SECTION_BLOCK_DETAIL_LEVEL;
+		
+		
 		// The minimum detail level is done to prevent single corner sections rendering 1 detail level lower than the others.
 		// If not done corners may not be flush with the other LODs, which looks bad.
 		byte minSectionDetailLevel = this.calcDetailLevelFromDistance(this.blockRenderDistanceDiameter); // get the minimum allowed detail level
 		minSectionDetailLevel -= 1; // -1 so corners can't render lower than their adjacent neighbors. space
 		minSectionDetailLevel = (byte) Math.min(minSectionDetailLevel, this.treeRootDetailLevel); // don't allow rendering lower detail sections than what the tree contains
 		minSectionDetailLevel = (byte) Math.min(
-			minSectionDetailLevel, 
-			FullDataSourceProviderV2.ROOT_SECTION_DETAIL_LEVEL - DhSectionPos.SECTION_BLOCK_DETAIL_LEVEL); // the tree can only provide LODs as low as the provider has
+			minSectionDetailLevel,
+			lowestSupportedDetailLevel); // the tree can only provide LODs as low as the provider has
+		minSectionDetailLevel = (byte) Math.min(
+			minSectionDetailLevel,
+			lowestRenderableDetailLevel); // older vertex formats store block positions in shorts, which overflow at low detail levels
 		this.minRootRenderDetailLevel = (byte) Math.max(minSectionDetailLevel, this.maxLeafRenderDetailLevel); // respect the user's selected max resolution if it is lower detail (IE they want 2x2 block, but minSectionDetailLevel is specifically for 1x1 block render resolution)
 	}
 	
@@ -1382,8 +1498,29 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 	{ return this.calcDetailLevelFromDistance(blockDistance, this.maxLeafRenderDetailLevel); }
 	private byte calcDetailLevelFromDistance(double blockDistance, byte maxDetailLevel)
 	{
+		byte lowestSupportedDetailLevel = getLowestSupportedDetailLevel();
+		
 		int detailLevel = (int) (Math.log(blockDistance / this.detailDropOffDistanceUnit) / this.detailDropOffLogBase);
-		return (byte) MathUtil.clamp(maxDetailLevel, detailLevel, FullDataSourceProviderV2.ROOT_SECTION_DETAIL_LEVEL);
+		return (byte) MathUtil.clamp(maxDetailLevel, detailLevel, lowestSupportedDetailLevel);
+	}
+	
+	private static byte getLowestSupportedDetailLevel()
+	{
+		AbstractDhApiRenderDefinition renderDef = OverrideInjector.INSTANCE.get(AbstractDhApiRenderDefinition.class);
+		
+		byte lowestSupportedDetailLevel;
+		if (renderDef.getTerrainVertexFormat() == EDhApiTerrainVertexFormat.INDEXED_POS_TEXTURE_SIZE_COLORS_OFFSET_BLOCK_MATERIAL_META)
+		{
+			// the new vertex format supports any size the provider can handle
+			lowestSupportedDetailLevel = FullDataSourceProviderV2.ROOT_SECTION_DETAIL_LEVEL;
+		}
+		else
+		{
+			lowestSupportedDetailLevel = DhSectionPos.SECTION_MINIMUM_DETAIL_LEVEL 
+				+ LodQuadBuilder.MAX_BLOCK_POSITION_SHORT_DETAIL_LEVEL;
+		}
+		
+		return lowestSupportedDetailLevel;
 	}
 	
 	//endregion detail level logic

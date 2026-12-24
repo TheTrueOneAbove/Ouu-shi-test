@@ -22,6 +22,7 @@ package com.seibel.distanthorizons.core.logging.f3;
 import com.seibel.distanthorizons.core.api.internal.ClientApi;
 import com.seibel.distanthorizons.core.api.internal.SharedApi;
 import com.seibel.distanthorizons.core.config.Config;
+import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.LodBufferContainer;
 import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector;
 import com.seibel.distanthorizons.core.enums.MinecraftTextFormat;
 import com.seibel.distanthorizons.core.jar.ModJarInfo;
@@ -127,9 +128,18 @@ public class F3Screen
 				int posX = DhSectionPos.getX(sectionPos);
 				int posZ = DhSectionPos.getZ(sectionPos);
 				messageList.add("LOD Pos: "+y+detailLevel+"*"+posX+","+posZ+cf);
-				
+			}
+			messageList.add("");
+		}
+		
+		// render data
+		if (Config.Client.Advanced.Debugging.F3Screen.showRendererInfo.get())
+		{
+			if (MC_CLIENT != null)
+			{
 				AbstractDhApiRenderDefinition renderDef = OverrideInjector.INSTANCE.get(AbstractDhApiRenderDefinition.class);
 				messageList.add("Rendering API: "+a+renderDef.getName()+cf);
+				messageList.add(LodBufferContainer.getDebugMenuString());
 			}
 			messageList.add("");
 		}

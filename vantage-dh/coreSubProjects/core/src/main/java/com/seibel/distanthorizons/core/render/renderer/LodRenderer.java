@@ -21,6 +21,7 @@ package com.seibel.distanthorizons.core.render.renderer;
 
 import com.seibel.distanthorizons.api.enums.rendering.EDhApiTerrainRenderPass;
 import com.seibel.distanthorizons.api.enums.rendering.EDhApiTransparency;
+import com.seibel.distanthorizons.api.interfaces.render.IDhApiBlazeTextureWrapper;
 import com.seibel.distanthorizons.api.interfaces.render.IDhApiCustomRenderRegister;
 import com.seibel.distanthorizons.api.interfaces.render.IDhApiRenderableBoxGroup;
 import com.seibel.distanthorizons.api.interfaces.render.renderDef.*;
@@ -38,6 +39,7 @@ import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
 import com.seibel.distanthorizons.core.pos.DhSectionPos;
 import com.seibel.distanthorizons.core.render.DhApiRenderProxy;
 import com.seibel.distanthorizons.core.render.DhBlockTextureAtlasUploadHandler;
+import com.seibel.distanthorizons.core.render.DhModelQuadTableUploadHandler;
 import com.seibel.distanthorizons.core.render.RenderBufferHandler;
 import com.seibel.distanthorizons.core.render.RenderParam;
 import com.seibel.distanthorizons.core.util.LodUtil;
@@ -45,6 +47,7 @@ import com.seibel.distanthorizons.core.util.math.DhMat4f;
 import com.seibel.distanthorizons.core.util.math.DhVec3d;
 import com.seibel.distanthorizons.core.util.objects.SortedArraySet;
 import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IMinecraftClientWrapper;
+import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IMinecraftRenderWrapper;
 import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IProfilerWrapper;
 import com.seibel.distanthorizons.core.wrapperInterfaces.modAccessor.IIrisAccessor;
 import com.seibel.distanthorizons.coreapi.DependencyInjection.ApiEventInjector;
@@ -69,6 +72,7 @@ public class LodRenderer implements IDebugRenderable
 			.build();
 	
 	private static final IMinecraftClientWrapper MC = SingletonInjector.INSTANCE.get(IMinecraftClientWrapper.class);
+	private static final IMinecraftRenderWrapper MC_RENDER = SingletonInjector.INSTANCE.get(IMinecraftRenderWrapper.class);
 	/** Delayed accessing is necessary since this class can be loaded (via {@link DebugWireframeHandler}) before the mod accessors are bound. */
 	private static class DelayedAccessors
 	{
@@ -80,6 +84,7 @@ public class LodRenderer implements IDebugRenderable
 	private static final DhApiBeforeGenericObjectRenderEvent.EventParam GENERIC_OBJ_RENDER_EVENT_PARAM = new DhApiBeforeGenericObjectRenderEvent.EventParam();
 	
 	private static final HashMap<AbstractDhApiRenderDefinition, DhBlockTextureAtlasUploadHandler> TEXTURE_UPLOAD_HANDLER_BY_RENDER_DEF = new HashMap<>(); 
+	private static final HashMap<AbstractDhApiRenderDefinition, DhModelQuadTableUploadHandler> MODEL_TABLE_UPLOAD_HANDLER_BY_RENDER_DEF = new HashMap<>();
 	
 	
 	private boolean vanillaSettingsOverridden = false;
@@ -250,6 +255,20 @@ public class LodRenderer implements IDebugRenderable
 				profiler.popPush("block texture upload");
 				textureUploadHandler.uploadPendingTiles();
 				
+				IDhApiModelTable modelTableWrapper = renderDefinition.getModelTableWrapper();
+				if (modelTableWrapper != null)
+				{
+					DhModelQuadTableUploadHandler modelTableUploadHandler = MODEL_TABLE_UPLOAD_HANDLER_BY_RENDER_DEF.get(renderDefinition);
+					if (modelTableUploadHandler == null)
+					{
+						modelTableUploadHandler = new DhModelQuadTableUploadHandler(modelTableWrapper);
+						MODEL_TABLE_UPLOAD_HANDLER_BY_RENDER_DEF.put(renderDefinition, modelTableUploadHandler);
+					}
+
+					profiler.popPush("model quad table upload");
+					modelTableUploadHandler.uploadPendingEntries();
+				}
+				
 				
 				
 				//=========================//
@@ -400,6 +419,14 @@ public class LodRenderer implements IDebugRenderable
 			ApiEventInjector.INSTANCE.fireAllEvents(DhApiBeforeRenderCleanupEvent.class, renderParams.apiCopy);
 			
 			metaRenderer.runRenderPassCleanup(renderParams);
+
+			IDhApiBlazeTextureWrapper depthTexture = renderDefinition.getDepthTextureWrapper();
+			if (depthTexture != null
+				// the shadow pass isn't rendered from the player's camera
+				&& (DelayedAccessors.IRIS == null || !DelayedAccessors.IRIS.isRenderingShadowPass()))
+			{
+				MC_RENDER.tryReadCrosshairDepth(depthTexture, renderParams);
+			}
 		}
 	}
 	
