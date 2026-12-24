@@ -30,14 +30,17 @@ import com.seibel.distanthorizons.api.interfaces.render.renderDef.AbstractDhApiR
 import com.seibel.distanthorizons.core.config.Config;
 import com.seibel.distanthorizons.core.dataObjects.render.textures.BlockRenderSet;
 import com.seibel.distanthorizons.core.dataObjects.render.textures.DhBlockModelQuad;
+import com.seibel.distanthorizons.core.dataObjects.render.textures.DhModelQuadTable;
 import com.seibel.distanthorizons.core.dataObjects.render.textures.SideShape;
 import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector;
 import com.seibel.distanthorizons.core.enums.EDhDirection;
 import com.seibel.distanthorizons.core.logging.DhLogger;
 import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
+import com.seibel.distanthorizons.core.util.LodUtil;
 import com.seibel.distanthorizons.core.util.objects.pooling.PhantomArrayList.ByteBufferCheckoutWrapper;
 import com.seibel.distanthorizons.core.util.objects.pooling.PhantomArrayList.PhantomArrayListCheckout;
 import com.seibel.distanthorizons.core.util.objects.pooling.PhantomArrayList.PhantomArrayListPool;
+import com.seibel.distanthorizons.coreapi.util.BitShiftUtil;
 import com.seibel.distanthorizons.coreapi.util.ColorUtil;
 import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IMinecraftRenderWrapper;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.IClientLevelWrapper;
@@ -59,17 +62,50 @@ public class LodQuadBuilder implements AutoCloseable
 	
 	public static final PhantomArrayListPool ARRAY_LIST_POOL = new PhantomArrayListPool("LodQuadBuilder");
 	
-	/** smallest vertex size, used to size index buffers */
+	/** used to size index buffers */
 	public static final int BYTES_PER_VERTEX = EDhApiTerrainVertexFormat.POS_META_COLOR_MATERIAL_NORMAL_TEXTURE.bytesPerVertex;
 	public static final int BYTES_PER_QUAD = BYTES_PER_VERTEX * 4;
 	/**
 	 * Blocks and models share the same vertex buffers and draw call,
 	 * so these tell the shader to use the vertex's u/v or the box face mapping
 	 */
-	private static final byte VERTEX_UV_FLAG = 0b1;
-	private static final byte BOX_FACE_UV_FLAG = 0b0;
+	private static final byte VERTEX_UV_FLAG                =      0b1;
+	private static final byte BOX_FACE_UV_FLAG              =      0b0;
 	/** the shader pulls these toward the camera */
-	private static final byte FLAT_NEAR_SIDE_FLAG = 0b10;
+	private static final byte FLAT_NEAR_SIDE_FLAG           =     0b10;
+	/** quad record flags (bits 3-5), bits 0-2 contain direction data */
+	private static final int RECORD_MODEL_FLAG              =   0b1000;
+	private static final int RECORD_MODEL_UV_FLAG           =  0b10000;
+	private static final int RECORD_FLAT_NEAR_SIDE_FLAG     = 0b100000;
+	
+	private static final int RECORD_BLOCK_ID_MASK = 0xFFFFFF;
+	private static final int RECORD_MATERIAL_SHIFT = 24;
+	/** 10 bit signed, in 256ths of a block */
+	private static final int RECORD_PLANT_OFFSET_MASK = 0x3FF;
+	private static final int RECORD_PLANT_OFFSET_Y_SHIFT = 10;
+	private static final int RECORD_PLANT_OFFSET_Z_SHIFT = 20;
+	private static final int RECORD_DIRECTION_AND_FLAGS_SHIFT = 8;
+	/** box records store their column detail level in the last word's upper padding */
+	private static final int RECORD_DETAIL_LEVEL_SHIFT = 16;
+	/** drops are stored in 256ths of a block */
+	private static final int CORNER_UNITS_PER_DROP = DhBlockModelQuad.CORNER_UNITS_PER_BLOCK / FluidSurfaceUtil.DROP_UNITS_PER_BLOCK;
+	/** the quads the index buffer covers, 32 bytes each */
+	private static final int MAX_RECORD_BUFFER_BYTE_SIZE = 32_768 * 32;
+	/** in texels, the same as DH_QUAD_RECORD_TEXTURE_WIDTH in terrain_decode.glsl */
+	public static final int RECORD_TEXTURE_WIDTH = 1024;
+	
+	/**
+	 * The lowest detail (highest numerical) LOD column detail level the 16 bit block position vertex formats can render. <br><br>
+	 *
+	 * Those formats store block positions relative to the render section's min corner in shorts,
+	 * and a section is 64 columns wide, so at detail level 8 a section is 16,384 blocks wide.<br><br>
+	 *
+	 * {@link EDhApiTerrainVertexFormat#INDEXED_POS_TEXTURE_SIZE_COLORS_OFFSET_BLOCK_MATERIAL_META} stores
+	 * column units and the detail level instead, so it isn't limited by this.
+	 *
+	 * @see LodQuadBuilder#getLowestRenderableDetailLevel(EDhApiTerrainVertexFormat)
+	 */
+	public static final byte MAX_BLOCK_POSITION_SHORT_DETAIL_LEVEL = 8;
 	
 	public static final int[][][] DIRECTION_VERTEX_IBO_QUAD = new int[][][]
 	//region
@@ -163,13 +199,17 @@ public class LodQuadBuilder implements AutoCloseable
 	
 	private int premergeCount = 0;
 	private EDhApiTerrainVertexFormat vertexFormat;
+	/** the LOD column detail level of the quads being built */
+	private byte detailLevel;
+	/** how many blocks wide a column is at {@link #detailLevel} */
+	private int columnBlockWidth;
 	
 	
 	
 	//=============//
 	// constructor //
 	//=============//
-	//region
+	//region constructor
 	
 	private LodQuadBuilder() 
 	{
@@ -180,14 +220,37 @@ public class LodQuadBuilder implements AutoCloseable
 		}
 	}
 	
-	public static LodQuadBuilder getBuilder(boolean doTransparency, IClientLevelWrapper clientLevelWrapper, AbstractDhApiRenderDefinition renderDefinition)
+	/**
+	 * @throws IllegalArgumentException if the detail level is too low for the render definition's vertex format
+	 * @see LodQuadBuilder#getLowestRenderableDetailLevel(EDhApiTerrainVertexFormat)
+	 */
+	public static LodQuadBuilder getBuilder(
+		boolean doTransparency, IClientLevelWrapper clientLevelWrapper, 
+		AbstractDhApiRenderDefinition renderDefinition, byte detailLevel)
 	{
 		LodQuadBuilder builder = THREAD_LOCAL.get();
-		builder.set(doTransparency, clientLevelWrapper, renderDefinition);
+		builder.set(doTransparency, clientLevelWrapper, renderDefinition, detailLevel);
 		return builder;
 	}
-	private void set(boolean doTransparency, IClientLevelWrapper clientLevelWrapper, AbstractDhApiRenderDefinition renderDefinition)
+	private void set(boolean doTransparency, IClientLevelWrapper clientLevelWrapper, AbstractDhApiRenderDefinition renderDefinition, byte detailLevel)
 	{
+		EDhApiTerrainVertexFormat vertexFormat = renderDefinition.getTerrainVertexFormat();
+		
+		if (detailLevel < LodUtil.BLOCK_DETAIL_LEVEL)
+		{
+			throw new IllegalArgumentException(
+				"Invalid Detail level [" + detailLevel + "] provided, " +
+				"detail levels must be [" + LodUtil.BLOCK_DETAIL_LEVEL + "] or higher."
+			);
+		}
+		else if (detailLevel > getLowestRenderableDetailLevel(vertexFormat))
+		{
+			throw new IllegalArgumentException(
+				"Detail level [" + detailLevel + "] can't be rendered with the vertex format [" + vertexFormat + "], " +
+				"the lowest renderable detail level is [" + getLowestRenderableDetailLevel(vertexFormat) + "]."
+			);
+		}
+		
 		this.doTransparency = doTransparency;
 		
 		this.clientLevelWrapper = clientLevelWrapper;
@@ -198,27 +261,29 @@ public class LodQuadBuilder implements AutoCloseable
 		
 		this.debugRenderingMode = Config.Client.Advanced.Debugging.debugRenderingColors.get();
 		this.grassSideRenderingMode = Config.Client.Advanced.Graphics.Quality.grassSideRendering.get();
-		this.vertexFormat = renderDefinition.getTerrainVertexFormat();
+		this.vertexFormat = vertexFormat;
+		this.detailLevel = detailLevel;
+		this.columnBlockWidth = BitShiftUtil.powerOfTwo(detailLevel);
 		
 		this.premergeCount = 0;
 		this.hiddenFaces = 0;
 	}
 	
-	//endregion
+	//endregion constructor
 	
 	
 	
 	//===========//
 	// add quads //
 	//===========//
-	//region
+	//region add quads
 	
 	public void addQuadAdj(
 		EDhDirection dir, 
 		short x, short y, short z,
 		short width, short height,
 		int color, short faceTextureId,
-		byte irisBlockMaterialId, byte skyLight, byte blockLight, short topDrops, @Nullable BlockRenderSet waterloggedModelSet, boolean cutOut)
+		byte irisBlockMaterialId, int blockId, byte skyLight, byte blockLight, short topDrops, @Nullable BlockRenderSet waterloggedModelSet, boolean usesModelUv)
 	{
 		if (dir == EDhDirection.DOWN)
 		{
@@ -252,7 +317,7 @@ public class LodQuadBuilder implements AutoCloseable
 			for (int blockY = y; blockY < y + height; blockY++)
 			{
 				BufferQuad pieceQuad = this.getOrCreateBufferQuad();
-				pieceQuad.set(blockX, (short) blockY, blockZ, (short) 1, (short) 1, color, faceTextureId, irisBlockMaterialId, skyLight, blockLight, dir);
+				pieceQuad.set(blockX, (short) blockY, blockZ, (short) 1, (short) 1, color, faceTextureId, irisBlockMaterialId, blockId, skyLight, blockLight, dir);
 				pieceQuad.modelQuad = modelSideShape.uncoveredFacePiece;
 				// only the top block is lowered
 				pieceQuad.topDrops = (blockY == y + height - 1) ? topDrops : 0;
@@ -262,13 +327,13 @@ public class LodQuadBuilder implements AutoCloseable
 		}
 		
 		BufferQuad quad = this.getOrCreateBufferQuad();
-		quad.set(x, y, z, width, height, color, faceTextureId, irisBlockMaterialId, skyLight, blockLight, dir);
+		quad.set(x, y, z, width, height, color, faceTextureId, irisBlockMaterialId, blockId, skyLight, blockLight, dir);
 		quad.topDrops = topDrops;
-		quad.cutOut = cutOut;
+		quad.usesModelUv = usesModelUv;
 		if (!quadList.isEmpty()
 			&& (
-				quadList.get(quadList.size() - 1).tryMerge(quad, BufferMergeDirectionEnum.EastWest)
-				|| quadList.get(quadList.size() - 1).tryMerge(quad, BufferMergeDirectionEnum.NorthSouthOrUpDown))
+				quadList.get(quadList.size() - 1).tryMerge(quad, BufferMergeDirectionEnum.EastWest, this.detailLevel)
+				|| quadList.get(quadList.size() - 1).tryMerge(quad, BufferMergeDirectionEnum.NorthSouthOrUpDown, this.detailLevel))
 			)
 		{
 			this.premergeCount++;
@@ -283,7 +348,7 @@ public class LodQuadBuilder implements AutoCloseable
 		short minX, short maxY, short minZ, 
 		short blockWidth, 
 		int color, short faceTextureId,
-		byte irisBlockMaterialId, 
+		byte irisBlockMaterialId, int blockId, 
 		byte skylight, byte blocklight, short topDrops)
 	{
 		boolean isTransparent = (this.doTransparency && ColorUtil.getAlpha(color) < 255);
@@ -292,7 +357,7 @@ public class LodQuadBuilder implements AutoCloseable
 				: this.opaqueQuads[EDhDirection.UP.faceIndex];
 		
 		BufferQuad quad = this.getOrCreateBufferQuad();
-		quad.set(minX, maxY, minZ, blockWidth, blockWidth, color, faceTextureId, irisBlockMaterialId, skylight, blocklight, EDhDirection.UP);
+		quad.set(minX, maxY, minZ, blockWidth, blockWidth, color, faceTextureId, irisBlockMaterialId, blockId, skylight, blocklight, EDhDirection.UP);
 		quad.topDrops = topDrops;
 		quadList.add(quad);
 	}
@@ -301,7 +366,7 @@ public class LodQuadBuilder implements AutoCloseable
 		short x, short y, short z, 
 		short blockWidth, 
 		int color, short faceTextureId,
-		byte irisBlockMaterialId, 
+		byte irisBlockMaterialId, int blockId, 
 		byte skylight, byte blocklight)
 	{
 		ArrayList<BufferQuad> quadArray = (this.doTransparency && ColorUtil.getAlpha(color) < 255)
@@ -309,7 +374,7 @@ public class LodQuadBuilder implements AutoCloseable
 				: this.opaqueQuads[EDhDirection.DOWN.faceIndex];
 		
 		BufferQuad quad = this.getOrCreateBufferQuad();
-		quad.set(x, y, z, blockWidth, blockWidth, color, faceTextureId, irisBlockMaterialId, skylight, blocklight, EDhDirection.DOWN);
+		quad.set(x, y, z, blockWidth, blockWidth, color, faceTextureId, irisBlockMaterialId, blockId, skylight, blocklight, EDhDirection.DOWN);
 		quadArray.add(quad);
 	}
 	
@@ -318,7 +383,7 @@ public class LodQuadBuilder implements AutoCloseable
 		short x, short y, short z,
 		int offsetX256, int offsetY256, int offsetZ256,
 		int color, short textureTileId,
-		byte irisBlockMaterialId,
+		byte irisBlockMaterialId, int blockId,
 		byte skylight, byte blocklight,
 		boolean isFlatNearSide)
 	{
@@ -334,7 +399,7 @@ public class LodQuadBuilder implements AutoCloseable
 		}
 		
 		BufferQuad quad = this.getOrCreateBufferQuad();
-		quad.set(x, y, z, (short) 1, (short) 1, color, textureTileId, irisBlockMaterialId, skylight, blocklight, modelQuad.shadeDirection);
+		quad.set(x, y, z, (short) 1, (short) 1, color, textureTileId, irisBlockMaterialId, blockId, skylight, blocklight, modelQuad.shadeDirection);
 		quad.modelQuad = modelQuad;
 		quad.modelOffsetX256 = offsetX256;
 		quad.modelOffsetY256 = offsetY256;
@@ -343,14 +408,14 @@ public class LodQuadBuilder implements AutoCloseable
 		quadList.add(quad);
 	}
 	
-	//endregion
+	//endregion add quads
 	
 	
 	
 	//=================//
 	// data finalizing //
 	//=================//
-	//region
+	//region data finalizing
 	
 	/** Uses Greedy meshing to merge this builder's Quads. */
 	public void mergeQuads()
@@ -364,10 +429,10 @@ public class LodQuadBuilder implements AutoCloseable
 		
 		for (int directionIndex = 0; directionIndex < 6; directionIndex++)
 		{
-			mergeCount += mergeQuadsInternal(this.opaqueQuads, directionIndex, BufferMergeDirectionEnum.EastWest);
+			mergeCount += mergeQuadsInternal(this.opaqueQuads, directionIndex, BufferMergeDirectionEnum.EastWest, this.detailLevel);
 			if (this.doTransparency)
 			{
-				mergeCount += mergeQuadsInternal(this.transparentQuads, directionIndex, BufferMergeDirectionEnum.EastWest);
+				mergeCount += mergeQuadsInternal(this.transparentQuads, directionIndex, BufferMergeDirectionEnum.EastWest, this.detailLevel);
 			}
 			
 			
@@ -375,10 +440,10 @@ public class LodQuadBuilder implements AutoCloseable
 			if (directionIndex == EDhDirection.UP.faceIndex 
 				|| directionIndex == EDhDirection.DOWN.faceIndex)
 			{
-				mergeCount += mergeQuadsInternal(this.opaqueQuads, directionIndex, BufferMergeDirectionEnum.NorthSouthOrUpDown);
+				mergeCount += mergeQuadsInternal(this.opaqueQuads, directionIndex, BufferMergeDirectionEnum.NorthSouthOrUpDown, this.detailLevel);
 				if (this.doTransparency)
 				{
-					mergeCount += mergeQuadsInternal(this.transparentQuads, directionIndex, BufferMergeDirectionEnum.NorthSouthOrUpDown);
+					mergeCount += mergeQuadsInternal(this.transparentQuads, directionIndex, BufferMergeDirectionEnum.NorthSouthOrUpDown, this.detailLevel);
 				}
 			}
 		}
@@ -409,7 +474,7 @@ public class LodQuadBuilder implements AutoCloseable
 	}
 	
 	/** Merges all of this builder's quads for the given directionIndex (up, down, left, etc.) in the given direction */
-	private static long mergeQuadsInternal(ArrayList<BufferQuad>[] list, int directionIndex, BufferMergeDirectionEnum mergeDirection)
+	private static long mergeQuadsInternal(ArrayList<BufferQuad>[] list, int directionIndex, BufferMergeDirectionEnum mergeDirection, byte detailLevel)
 	{
 		if (list[directionIndex].size() <= 1)
 		{
@@ -425,7 +490,7 @@ public class LodQuadBuilder implements AutoCloseable
 		{
 			BufferQuad nextQuad = iter.next();
 			
-			if (currentQuad.tryMerge(nextQuad, mergeDirection))
+			if (currentQuad.tryMerge(nextQuad, mergeDirection, detailLevel))
 			{
 				// merge successful, attempt to merge the next quad
 				mergeCount++;
@@ -441,14 +506,14 @@ public class LodQuadBuilder implements AutoCloseable
 		return mergeCount;
 	}
 	
-	//endregion
+	//endregion data finalizing
 	
 	
 	
 	//==============//
 	// buffer setup //
 	//==============//
-	//region
+	//region buffer setup
 	
 	public ArrayList<ByteBuffer> makeOpaqueVertexBuffers(PhantomArrayListCheckout checkout) { return this.makeVertexBuffers(checkout, this.opaqueQuads, this.opaqueModelQuads); }
 	public ArrayList<ByteBuffer> makeTransparentVertexBuffers(PhantomArrayListCheckout checkout) { return this.makeVertexBuffers(checkout, this.transparentQuads, this.transparentModelQuads); }
@@ -498,7 +563,7 @@ public class LodQuadBuilder implements AutoCloseable
 					if (buffer == null 
 						|| buffer.remaining() < this.vertexFormat.bytesPerVertex * 4)
 					{
-						int byteBufferSize = getStagingBufferByteSize((long) remainingQuads * this.vertexFormat.bytesPerVertex * 4);
+						int byteBufferSize = this.getStagingBufferByteSize((long) remainingQuads * this.vertexFormat.bytesPerVertex * 4);
 						if ((byteBufferList.size() + 1) > checkout.getByteBufferWrapperCount())
 						{
 							ByteBufferCheckoutWrapper wrapper = new ByteBufferCheckoutWrapper(byteBufferSize);
@@ -534,52 +599,25 @@ public class LodQuadBuilder implements AutoCloseable
 		return byteBufferList;
 	}
 	/** rounded up to a power of 2 so pooled buffers are rarely re-allocated */
-	private static int getStagingBufferByteSize(long neededBytes)
+	private int getStagingBufferByteSize(long neededBytes)
 	{
-		int maxBytes = getMaxBufferByteSize();
+		int maxBytes = (this.vertexFormat == EDhApiTerrainVertexFormat.INDEXED_POS_TEXTURE_SIZE_COLORS_OFFSET_BLOCK_MATERIAL_META)
+			? MAX_RECORD_BUFFER_BYTE_SIZE
+			: getMaxBufferByteSize();
 		return (neededBytes >= maxBytes) ? maxBytes : Math.min(maxBytes, Integer.highestOneBit(Math.max((int) neededBytes, 1) * 2 - 1));
-	}
-	private void putModelQuad(ByteBuffer bb, BufferQuad quad)
-	{
-		int[] corners = quad.modelQuad.cornerPositions;
-		byte[] uvs = quad.modelQuad.cornerUvBytes;
-		int unitsPerBlock = DhBlockModelQuad.CORNER_UNITS_PER_BLOCK;
-		byte flags = VERTEX_UV_FLAG;
-		if (quad.isFlatNearSide)
-		{
-			flags |= FLAT_NEAR_SIDE_FLAG;
-		}
-		
-		for (int i = 0; i < 4; i++)
-		{
-			// how far into the block this corner is, in 256ths of a block
-			int x256 = corners[i * 3] + quad.modelOffsetX256;
-			int y256 = corners[i * 3 + 1] + quad.modelOffsetY256;
-			int z256 = corners[i * 3 + 2] + quad.modelOffsetZ256;
-			
-			// nothing sticks out above lowered water
-			if (quad.topDrops != 0)
-			{
-				float drop = FluidSurfaceUtil.getDropAt(quad.topDrops, (float) x256 / unitsPerBlock, (float) z256 / unitsPerBlock);
-				y256 = Math.min(y256, Math.round((1 - drop) * unitsPerBlock));
-			}
-			
-			this.putVertex(bb,
-					(short) (quad.x + Math.floorDiv(x256, unitsPerBlock)), (short) (quad.y + Math.floorDiv(y256, unitsPerBlock)), (short) (quad.z + Math.floorDiv(z256, unitsPerBlock)),
-					quad.color, (byte) quad.direction.faceIndex,
-					quad.irisBlockMaterialId, quad.skyLight, quad.blockLight,
-					quad.textureTileId,
-					0, 0, 0,
-					(byte) Math.floorMod(x256, unitsPerBlock), (byte) Math.floorMod(y256, unitsPerBlock), (byte) Math.floorMod(z256, unitsPerBlock),
-					flags, uvs[i * 2], uvs[i * 2 + 1],
-					quad.modelQuad.packedNormal);
-		}
 	}
 	private void putQuad(ByteBuffer bb, BufferQuad quad)
 	{
 		if (quad.modelQuad != null)
 		{
-			this.putModelQuad(bb, quad);
+			if (this.vertexFormat == EDhApiTerrainVertexFormat.INDEXED_POS_TEXTURE_SIZE_COLORS_OFFSET_BLOCK_MATERIAL_META)
+			{
+				this.putModelRecord(bb, quad);
+			}
+			else
+			{
+				this.putModelQuad(bb, quad);
+			}
 			return;
 		}
 		
@@ -588,9 +626,14 @@ public class LodQuadBuilder implements AutoCloseable
 		short widthNorthSouth = quad.widthNorthSouthOrHeight;
 		byte normalIndex = (byte) quad.direction.faceIndex;
 		EDhDirection.Axis axis = quad.direction.axis;
+		// records store the corner colors and drops once per quad
+		int topColor = quad.color;
+		int bottomColor = quad.color;
+		int cornerDrops = 0;
 		for (int i = 0; i < quadBase.length; i++)
 		{
-			short dx, dy, dz;
+			// dx and dz are in column units, dy is in blocks
+			int dx, dy, dz;
 			int mx, my, mz;
 			switch (axis)
 			{
@@ -663,9 +706,22 @@ public class LodQuadBuilder implements AutoCloseable
 				}
 			}
 			
+			if (this.vertexFormat == EDhApiTerrainVertexFormat.INDEXED_POS_TEXTURE_SIZE_COLORS_OFFSET_BLOCK_MATERIAL_META)
+			{
+				if (quadBase[i][1] == 0)
+				{
+					bottomColor = color;
+				}
+				else
+				{
+					topColor = color;
+				}
+				cornerDrops |= (drop * CORNER_UNITS_PER_DROP) << (i * Byte.SIZE);
+				continue;
+			}
 			
 			// block Y of this vertex
-			short vertexY = (short) (quad.y + dy);
+			short vertexY = (short) (quad.blockY + dy);
 			byte subY = 0;
 			// lower fluid corners
 			if (drop != 0 && this.vertexFormat == EDhApiTerrainVertexFormat.POS_META_COLOR_MATERIAL_NORMAL_TEXTURE_OFFSET)
@@ -677,7 +733,7 @@ public class LodQuadBuilder implements AutoCloseable
 			byte uvFlag = BOX_FACE_UV_FLAG;
 			byte u = 0;
 			byte v = 0;
-			if (quad.cutOut)
+			if (quad.usesModelUv)
 			{
 				uvFlag = VERTEX_UV_FLAG;
 				// same orientation as the shader's box face uvs
@@ -692,7 +748,9 @@ public class LodQuadBuilder implements AutoCloseable
 				v = (byte) ((dy > 0) ? 0 : 255);
 			}
 			
-			this.putVertex(bb, (short) (quad.x + dx), vertexY, (short) (quad.z + dz),
+			// these formats store block positions,
+			// the detail levels are capped to prevent overflowing
+			this.putVertex(bb, (short) ((quad.colX + dx) * this.columnBlockWidth), vertexY, (short) ((quad.colZ + dz) * this.columnBlockWidth),
 					quad.hasError ? ColorUtil.RED : color,
 					quad.hasError ? 0 : normalIndex,
 					quad.hasError ? 0 : quad.irisBlockMaterialId,
@@ -703,7 +761,95 @@ public class LodQuadBuilder implements AutoCloseable
 					(byte) 0, subY, (byte) 0,
 					uvFlag, u, v, (short) 0);
 		}
+
+		if (this.vertexFormat == EDhApiTerrainVertexFormat.INDEXED_POS_TEXTURE_SIZE_COLORS_OFFSET_BLOCK_MATERIAL_META)
+		{
+			this.putBoxRecord(bb, quad, topColor, bottomColor, cornerDrops);
+		}
 	}
+	
+	/** Model quads are only built at block detail, so their column units are blocks and their records don't need a detail level. */
+	private void putModelRecord(ByteBuffer bb, BufferQuad quad)
+	{
+		int directionAndFlags = quad.direction.faceIndex | RECORD_MODEL_FLAG | (quad.isFlatNearSide ? RECORD_FLAT_NEAR_SIDE_FLAG : 0);
+		int plantOffset = (quad.modelOffsetX256 & RECORD_PLANT_OFFSET_MASK)
+			| ((quad.modelOffsetY256 & RECORD_PLANT_OFFSET_MASK) << RECORD_PLANT_OFFSET_Y_SHIFT)
+			| ((quad.modelOffsetZ256 & RECORD_PLANT_OFFSET_MASK) << RECORD_PLANT_OFFSET_Z_SHIFT);
+		// the water surface at the block's corners
+		int cornerDrops = (FluidSurfaceUtil.getCornerDrop(quad.topDrops, false, false) * CORNER_UNITS_PER_DROP)
+			| ((FluidSurfaceUtil.getCornerDrop(quad.topDrops, true, false) * CORNER_UNITS_PER_DROP) << Byte.SIZE)
+			| ((FluidSurfaceUtil.getCornerDrop(quad.topDrops, false, true) * CORNER_UNITS_PER_DROP) << (Byte.SIZE * 2))
+			| ((FluidSurfaceUtil.getCornerDrop(quad.topDrops, true, true) * CORNER_UNITS_PER_DROP) << (Byte.SIZE * 3));
+		
+		bb.putInt((quad.colX & 0xFFFF) | (quad.blockY << 16));
+		bb.putInt((quad.colZ & 0xFFFF) | (quad.textureTileId << 16));
+		bb.putInt(DhModelQuadTable.INSTANCE.getOrAddIndex(quad.modelQuad));
+		bb.putInt(this.toRgbaWord(quad.color));
+		bb.putInt(plantOffset);
+		bb.putInt(cornerDrops);
+		bb.putInt((quad.blockId & RECORD_BLOCK_ID_MASK) | (quad.irisBlockMaterialId << RECORD_MATERIAL_SHIFT));
+		bb.putInt(packRecordLight(quad.skyLight, quad.blockLight) | (directionAndFlags << RECORD_DIRECTION_AND_FLAGS_SHIFT));
+	}
+	/** Model quads are only built at block detail, so their column units are blocks. */
+	private void putModelQuad(ByteBuffer bb, BufferQuad quad)
+	{
+		int[] corners = quad.modelQuad.cornerPositions;
+		byte[] uvs = quad.modelQuad.cornerUvBytes;
+		int unitsPerBlock = DhBlockModelQuad.CORNER_UNITS_PER_BLOCK;
+		byte flags = VERTEX_UV_FLAG;
+		if (quad.isFlatNearSide)
+		{
+			flags |= FLAT_NEAR_SIDE_FLAG;
+		}
+		
+		for (int i = 0; i < 4; i++)
+		{
+			// how far into the block this corner is, in 256ths of a block
+			int x256 = corners[i * 3] + quad.modelOffsetX256;
+			int y256 = corners[i * 3 + 1] + quad.modelOffsetY256;
+			int z256 = corners[i * 3 + 2] + quad.modelOffsetZ256;
+			
+			// nothing sticks out above lowered water
+			if (quad.topDrops != 0)
+			{
+				float drop = FluidSurfaceUtil.getDropAt(quad.topDrops, (float) x256 / unitsPerBlock, (float) z256 / unitsPerBlock);
+				y256 = Math.min(y256, Math.round((1 - drop) * unitsPerBlock));
+			}
+			
+			this.putVertex(bb,
+				(short) (quad.colX + Math.floorDiv(x256, unitsPerBlock)), (short) (quad.blockY + Math.floorDiv(y256, unitsPerBlock)), (short) (quad.colZ + Math.floorDiv(z256, unitsPerBlock)),
+				quad.color, (byte) quad.direction.faceIndex,
+				quad.irisBlockMaterialId, quad.skyLight, quad.blockLight,
+				quad.textureTileId,
+				0, 0, 0,
+				(byte) Math.floorMod(x256, unitsPerBlock), (byte) Math.floorMod(y256, unitsPerBlock), (byte) Math.floorMod(z256, unitsPerBlock),
+				flags, uvs[i * 2], uvs[i * 2 + 1],
+				quad.modelQuad.packedNormal);
+		}
+	}
+	
+	private void putBoxRecord(ByteBuffer bb, BufferQuad quad, int topColor, int bottomColor, int cornerDrops)
+	{
+		int light = quad.hasError ? packRecordLight(LodUtil.MAX_MC_LIGHT, LodUtil.MAX_MC_LIGHT) : packRecordLight(quad.skyLight, quad.blockLight);
+		int directionAndFlags = quad.direction.faceIndex | (quad.usesModelUv ? RECORD_MODEL_UV_FLAG : 0);
+		
+		bb.putInt((quad.colX & 0xFFFF) | (quad.blockY << 16));
+		bb.putInt((quad.colZ & 0xFFFF) | ((quad.hasError ? 0 : quad.textureTileId) << 16));
+		bb.putInt((quad.widthEastWest & 0xFFFF) | (quad.widthNorthSouthOrHeight << 16));
+		bb.putInt(this.toRgbaWord(quad.hasError ? ColorUtil.RED : topColor));
+		bb.putInt(this.toRgbaWord(quad.hasError ? ColorUtil.RED : bottomColor));
+		bb.putInt(cornerDrops);
+		bb.putInt((quad.blockId & RECORD_BLOCK_ID_MASK) | ((quad.hasError ? 0 : quad.irisBlockMaterialId) << RECORD_MATERIAL_SHIFT));
+		bb.putInt(light | (directionAndFlags << RECORD_DIRECTION_AND_FLAGS_SHIFT) | (this.detailLevel << RECORD_DETAIL_LEVEL_SHIFT));
+	}
+	private static int packRecordLight(byte skyLight, byte blockLight) { return (skyLight % 16) | ((blockLight % 16) << 4); }
+	/** RGBA byte order */
+	private int toRgbaWord(int color)
+	{
+		int alpha = this.doTransparency ? ColorUtil.getAlpha(color) : 255;
+		return ColorUtil.getRed(color) | (ColorUtil.getGreen(color) << 8) | (ColorUtil.getBlue(color) << 16) | (alpha << 24);
+	}
+	
 	private void putVertex(
 		ByteBuffer bb, 
 		short x, short y, short z, 
@@ -768,16 +914,33 @@ public class LodQuadBuilder implements AutoCloseable
 		}
 	}
 	
-	//endregion
+	//endregion buffer setup
 	
 	
 	
 	//=========//
 	// getters //
 	//=========//
-	//region
+	//region getters
 	
 	public EDhApiTerrainVertexFormat getVertexFormat() { return this.vertexFormat; }
+	
+	/** the LOD column detail level of the quads being built */
+	public byte getDetailLevel() { return this.detailLevel; }
+	
+	/**
+	 * @return the lowest detail (highest numerical) LOD column detail level the given vertex format can render.
+	 * @see LodQuadBuilder#MAX_BLOCK_POSITION_SHORT_DETAIL_LEVEL
+	 */
+	public static byte getLowestRenderableDetailLevel(EDhApiTerrainVertexFormat vertexFormat)
+	{
+		if (vertexFormat == EDhApiTerrainVertexFormat.INDEXED_POS_TEXTURE_SIZE_COLORS_OFFSET_BLOCK_MATERIAL_META)
+		{
+			// positions are in column units and the shader multiplies them by the column width
+			return Byte.MAX_VALUE;
+		}
+		return MAX_BLOCK_POSITION_SHORT_DETAIL_LEVEL;
+	}
 	
 	public boolean doesTransparency() { return this.doTransparency; }
 	public float getShade(EDhDirection direction) { return this.shadeByFaceIndex[direction.faceIndex]; }
@@ -787,7 +950,7 @@ public class LodQuadBuilder implements AutoCloseable
 	{
 		return this.grassSideRenderingMode == EDhApiGrassSideRendering.GRASS_TOP_BLOCK
 			&& this.debugRenderingMode == EDhApiDebugRendering.OFF
-			&& this.vertexFormat == EDhApiTerrainVertexFormat.POS_META_COLOR_MATERIAL_NORMAL_TEXTURE_OFFSET;
+			&& this.vertexFormat != EDhApiTerrainVertexFormat.POS_META_COLOR_MATERIAL_NORMAL_TEXTURE;
 	}
 	
 	/** @param visibleFaces the faces that can be seen right now, only affects how the quads are grouped */
@@ -848,27 +1011,27 @@ public class LodQuadBuilder implements AutoCloseable
 		return fullSizedBuffer;
 	}
 	
-	//endregion
+	//endregion getters
 	
 	
 	
 	//=====================//
 	// buffer quad pooling //
 	//=====================//
-	//region
+	//region buffer quad pooling
 	
 	private BufferQuad getOrCreateBufferQuad()
 	{
 		// start from the back of the list so we don't have
 		// to move the array around
-		int index = bufferQuadCacheList.size() - 1;
+		int index = this.bufferQuadCacheList.size() - 1;
 		if (index < 0)
 		{
 			// cache empty, create a new object
 			return new BufferQuad();
 		}
 		
-		BufferQuad quad = bufferQuadCacheList.remove(index);
+		BufferQuad quad = this.bufferQuadCacheList.remove(index);
 		if (quad != null) // shouldn't happen, but just in case
 		{
 			return quad;
@@ -896,14 +1059,14 @@ public class LodQuadBuilder implements AutoCloseable
 		quadsToReturn.clear();
 	}
 	
-	//endregion
+	//endregion buffer quad pooling
 	
 	
 	
 	//================//
 	// base overrides //
 	//================//
-	//region
+	//region base overrides
 	
 	// can be used/closed multiple times
 	@Override 
@@ -916,7 +1079,7 @@ public class LodQuadBuilder implements AutoCloseable
 		returnQuadsToCache(this.bufferQuadCacheList, this.modelQuadsWithoutSsao);
 	}
 	
-	//endregion
+	//endregion base overrides
 	
 	
 	

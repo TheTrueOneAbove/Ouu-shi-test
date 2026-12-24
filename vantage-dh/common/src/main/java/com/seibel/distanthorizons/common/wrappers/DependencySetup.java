@@ -224,6 +224,12 @@ public class DependencySetup implements IDependencySetup
 		{
 			try
 			{
+				// needs the GL context, and has to be known before anything can build LODs with this definition
+				if (renderDefinition instanceof GlDhRenderApiDefinition)
+				{
+					GlDhRenderApiDefinition.detectLodFormat();
+				}
+				
 				// clearing render data before and after setting the new render definition
 				// is necessary to prevent the new renderer from accessing old objects
 				DhApi.Delayed.renderProxy.clearRenderDataCache();

@@ -184,7 +184,7 @@ public class Config
 					public static ConfigUIComment qualityHeader = new ConfigUIComment.Builder().setParentConfigClass(Quality.class).build();
 					
 					public static ConfigEntry<Integer> lodChunkRenderDistanceRadius = new ConfigEntry.Builder<Integer>()
-						.setMinDefaultMax(32, 256, 65536)
+						.setMinDefaultMax(32, 256, 2_000_000)
 						.setUseApiOverwrite(false) // SeedGen's API sets 4096 (stock DH max) and would lock the slider
 						.comment("" +
 							"The radius of the mod's render distance. (measured in chunks)\n" +
@@ -1148,6 +1148,7 @@ public class Config
 						+ "F6 - enable/disable LOD rendering \n"
 						+ "F7 - enable/disable LOD only rendering \n"
 						+ "F8 - cycle through the different debug rendering modes \n"
+						+ "F3+U - also capture the LOD culling frustum (Shift+F3+U to release) \n"
 						+ "")
 					.build();
 				
@@ -1349,6 +1350,10 @@ public class Config
 						.set(true)
 						.comment("Shows the player's LOD position.")
 						.build();
+					public static ConfigEntry<Boolean> showRendererInfo = new ConfigEntry.Builder<Boolean>()
+						.set(true)
+						.comment("Shows general information about the renderer.")
+						.build();
 					public static ConfigEntry<Integer> playerPosSectionDetailLevel = new ConfigEntry.Builder<Integer>()
 						.setMinDefaultMax(6, 6, 16)
 						.comment("" +
@@ -1503,29 +1508,35 @@ public class Config
 				.addListener(WorldGenPlanConfigEventHandler.INSTANCE)
 				.setShowEnumOptionFunc(WorldGenPlanConfigEventHandler.INSTANCE)
 				.comment(""
-					+ "Defines how LODs will be generated \n"
-					+ "outside the vanilla render distance. \n"
-					+ "In multiplayer, this may be overridden by the server. \n"
+					+ "Configuration for how Distant Horizons generates chunks outside the vanilla render distance. \n"
+					+ "This setting doesn't change how Minecraft generates chunks \n"
+					+ "or how Distant Horizons will convert chunks to LODs within your vanilla render distance. \n"
+					+ "\n"
+					+ "This setting may be overridden by the server when connected\n"
+					+ "to a Distant Horizons supported server.\n"
+					+ "\n"
 					+ "\n"
 					+ EDhApiGeneratorPlan.SURFACE_THEN_CHUNKS + " \n"
-					+ "The rough surface will be generated first \n"
-					+ "then chunks will be generated to fill in \n"
-					+ "missing features (ie trees and villages). \n"
+					+ "The rough surface (without features or structures, ie trees and villages) \n"
+					+ "will be generated first for the full lodChunkRenderDistance \n"
+					+ "then a second more accurate pass of LODs generation \n"
+					+ "will be performed according to generatorPlan. \n"
 					+ "\n"
-					+ "Recommended for modded or vanilla worlds. \n"
+					+ "Recommended for both modded and vanilla worlds.\n"
 					+ "\n"
 					+ EDhApiGeneratorPlan.SURFACE_ONLY + " \n"
 					+ "Only the rough surface will be generated. \n"
-					+ "Chunk features like trees and villages \n"
-					+ "won't be generated. \n"
+					+ "Chunk features like trees and villages won't be generated \n"
+					+ "unless you load them within your vanilla render distance. \n"
 					+ "\n"
 					+ "Recommended for computers that don't have \n"
 					+ "enough CPU power or RAM space to handle \n"
-					+ "the chunk generator. \n"
+					+ " the chunk generator. \n"
 					+ "\n"
 					+ EDhApiGeneratorPlan.CHUNKS_ONLY + " \n"
 					+ "Slower than either surface options, \n"
-					+ "but provides more accurate terrain. \n"
+					+ "but provides more accurate terrain by generating \n"
+					+ "chunks as set by the chunkGeneratorMode config. \n"
 					+ "\n"
 					+ "Recommended for custom worlds \n"
 					+ "where the surface generator would \n"
@@ -1533,6 +1544,8 @@ public class Config
 					+ "\n"
 					+ EDhApiGeneratorPlan.DISABLED + " \n"
 					+ "No distant terrain will be generated. \n"
+					+ "LODs will only be created when you load chunks \n"
+					+ "in your vanilla render distance. \n"
 					+ "\n"
 					+ EDhApiGeneratorPlan.SEED_GEN + " \n"
 					+ "SeedGen-style: terrain straight from the world seed, \n"
@@ -1545,21 +1558,32 @@ public class Config
 				.setChatCommandName("generation.chunkMode")
 				.set(EDhApiDistantGeneratorMode.FEATURES)
 				.comment(""
-					+ "How detailed should LODs be generated outside the vanilla render distance? \n"
+					+ "How accurate should LODs be generated outside the vanilla render distance? \n"
 					+ "\n"
 					+ EDhApiDistantGeneratorMode.PRE_EXISTING_ONLY + " \n"
-					+ "Only create LOD data for already generated chunks. \n"
+					+ "Only create LOD data based on already generated chunks. \n"
+					+ "For chunks not already generated LODs won't generate \n"
+					+ "within the lodChunkRenderDistance.\n"
+					+ "Full accuracy.\n"
 					+ "\n"
 					+ EDhApiDistantGeneratorMode.FEATURES + " \n"
-					+ "Generate everything except structures. \n"
-					+ "Note: This may cause world generator bugs or instability when paired with certain world generator mods. \n"
+					+ "Generates everything within the lodChunkRenderDistance \n"
+					+ "but doesn't save any chunks to Minecraft's region files. \n"
+					+ "Structures and Features (ie villages, trees, etc) may generate \n"
+					+ "inaccurately, especially if they cross chunk borders. \n"
+					+ "Inaccurate structures/features can be fixed by traveling \n"
+					+ "to the problematic chunks. \n"
+					+ "\n"
+					+ "For already generated chunks PRE_EXISTING_ONLY accuracy is used. \n"
+					+ "\n"
+					+ "Note: This may cause world generator bugs when paired with \n"
+					+ "certain world generator mods or chunks generated in very old MInecraft versions. \n"
 					+ "\n"
 					+ EDhApiDistantGeneratorMode.INTERNAL_SERVER + " \n"
-					+ "Ask the local server to generate/load each chunk. \n"
-					+ "This is the most compatible and will generate structures correctly, \n"
+					+ "Asks the local server to generate/load each chunk. \n"
+					+ "This is the most compatible, will save chunks to Minecraft's region files \n"
+					+ "and will always generate structures correctly; \n"
 					+ "but may cause server/simulation lag. \n"
-					+ "Note: unlike other modes this option DOES save generated chunks to \n"
-					+ "Minecraft's region files. \n"
 					+ "")
 				.build();
 			
@@ -2052,7 +2076,7 @@ public class Config
 				+ "If this value is empty, level key will be based on the server's seed hash.\n"
 				+ "")
 			.build();
-		
+
 		public static ConfigEntry<Integer> generationRequestRateLimit = new ConfigEntry.Builder<Integer>()
 			.setChatCommandName("generation.requestRateLimit")
 			.setMinDefaultMax(1, 20, 100)
@@ -2068,6 +2092,14 @@ public class Config
 			.comment("" +
 				"Defines the distance allowed to generate around the player." +
 				"")
+			.build();
+		
+		public static ConfigEntry<Boolean> savedLodsOnly = new ConfigEntry.Builder<Boolean>()
+			.setChatCommandName("generation.savedLodsOnly")
+			.setAppearance(EConfigEntryAppearance.ONLY_IN_FILE)
+			.set(false)
+			.comment("Send only the LODs that are already saved by the mod.\n"
+				+ "Note: Generator Plan must be enabled to allow requests.")
 			.build();
 		
 		

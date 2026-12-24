@@ -45,12 +45,14 @@ import com.seibel.distanthorizons.core.render.renderer.DebugWireframeHandler;
 import com.seibel.distanthorizons.core.render.renderer.IDebugRenderable;
 import com.seibel.distanthorizons.core.dataObjects.render.bufferBuilding.LodBufferContainer;
 import com.seibel.distanthorizons.core.util.ExceptionUtil;
+import com.seibel.distanthorizons.core.util.FullDataPointUtil;
 import com.seibel.distanthorizons.core.util.LodUtil;
 import com.seibel.distanthorizons.core.util.objects.pooling.PhantomArrayList.PhantomArrayListCheckout;
 import com.seibel.distanthorizons.core.util.threading.PriorityTaskPicker;
 import com.seibel.distanthorizons.core.util.threading.ThreadPoolUtil;
 import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IMinecraftClientWrapper;
 import com.seibel.distanthorizons.core.wrapperInterfaces.world.IClientLevelWrapper;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import org.jetbrains.annotations.Nullable;
 
 import javax.annotation.WillNotClose;
@@ -69,6 +71,10 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 	private static final DhLogger LOGGER = new DhLoggerBuilder().build();
 	private static final IMinecraftClientWrapper MC = SingletonInjector.INSTANCE.get(IMinecraftClientWrapper.class);
 	private static final DebugWireframeHandler DEBUG_RENDERER = SingletonInjector.INSTANCE.get(DebugWireframeHandler.class);
+
+	/** the first 4 terrain column counts are for the child positions */
+	private static final int PARENT_COLUMN_COUNT_INDEX = 4;
+	private static final int TERRAIN_COLUMN_COUNT_LENGTH = 5;
 	
 	
 	
@@ -96,6 +102,11 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 	/** this reference is necessary so we can determine what VBO to render */
 	public volatile LodBufferContainer renderBufferContainer;
 	
+	/** how many columns have terrain in the uploaded buffers */
+	private volatile int[] terrainColumnCounts = new int[TERRAIN_COLUMN_COUNT_LENGTH];
+	/** the counts for the buffers that are being built */
+	private volatile int[] loadingTerrainColumnCounts;
+
 	
 	/** 
 	 * Encapsulates everything between pulling data from the database (including neighbors)
@@ -259,6 +270,11 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 	@Nullable
 	private synchronized LodQuadBuilder getAndBuildRenderData()
 	{
+		// an addon may replace getRenderSourceForPos, where the count is made: not counted means no known gaps
+		int[] defaultColumnCounts = new int[TERRAIN_COLUMN_COUNT_LENGTH];
+		defaultColumnCounts[PARENT_COLUMN_COUNT_INDEX] = Integer.MAX_VALUE;
+		this.loadingTerrainColumnCounts = defaultColumnCounts;
+		
 		// one definition for the whole build
 		AbstractDhApiRenderDefinition renderDefinition = OverrideInjector.INSTANCE.get(AbstractDhApiRenderDefinition.class);
 		try (ColumnRenderSource thisRenderSource = this.getRenderSourceWithDef(this.pos, null, renderDefinition))
@@ -270,8 +286,17 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 			}
 			
 			
+			// The quad tree caps the detail level for the vertex format,
+			// but the format may have changed since this section was loaded.
+			// In that case don't render anything, the tree will replace this section.
+			byte dataDetailLevel = thisRenderSource.getDataDetailLevel();
+			if (dataDetailLevel > LodQuadBuilder.getLowestRenderableDetailLevel(renderDefinition.getTerrainVertexFormat()))
+			{
+				return null;
+			}
+			
 			boolean enableTransparency = Config.Client.Advanced.Graphics.Quality.transparency.get() == EDhApiTransparency.COMPLETE;
-			LodQuadBuilder lodQuadBuilder = LodQuadBuilder.getBuilder(enableTransparency, this.clientLevelWrapper, renderDefinition);
+			LodQuadBuilder lodQuadBuilder = LodQuadBuilder.getBuilder(enableTransparency, this.clientLevelWrapper, renderDefinition, dataDetailLevel);
 			
 			
 			// get the adjacent positions
@@ -354,6 +379,12 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 				? this.fullDataSourceProvider.get(finalPos)
 				: this.fullDataSourceProvider.getAdjForDirection(finalPos, direction.opposite()))
 		{
+			if (direction == null
+				&& fullDataSource != null)
+			{
+				this.loadingTerrainColumnCounts = countTerrainColumns(fullDataSource);
+			}
+
 			ColumnRenderSource columnRenderSource = FullDataToRenderDataTransformer.transformFullDataToRenderSource(fullDataSource, this.clientLevelWrapper);
 			return columnRenderSource;
 		}
@@ -362,6 +393,42 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 			LOGGER.error("Unexpected issue creating render data for pos: ["+DhSectionPos.toString(finalPos)+"], error: ["+e.getMessage()+"].", e);
 			return null;
 		}
+	}
+	/** Counts the columns with terrain for each child position and for the parent */
+	private static int[] countTerrainColumns(FullDataSourceV2 fullDataSource)
+	{
+		int[] columnCounts = new int[TERRAIN_COLUMN_COUNT_LENGTH];
+		int childWidth = FullDataSourceV2.WIDTH / 2;
+
+		for (int x = 0; x < FullDataSourceV2.WIDTH; x += 2)
+		{
+			for (int z = 0; z < FullDataSourceV2.WIDTH; z += 2)
+			{
+				int childIndex = (x / childWidth) + ((z / childWidth) * 2);
+				boolean parentColumnHasTerrain = false;
+
+				for (int columnX = x; columnX < x + 2; columnX++)
+				{
+					for (int columnZ = z; columnZ < z + 2; columnZ++)
+					{
+						LongArrayList column = fullDataSource.getColumnAtRelPos(columnX, columnZ);
+						if (!column.isEmpty()
+							&& column.getLong(0) != FullDataPointUtil.EMPTY_DATA_POINT)
+						{
+							columnCounts[childIndex]++;
+							parentColumnHasTerrain = true;
+						}
+					}
+				}
+
+				if (parentColumnHasTerrain)
+				{
+					columnCounts[PARENT_COLUMN_COUNT_INDEX]++;
+				}
+			}
+		}
+
+		return columnCounts;
 	}
 	/** Gets the render source diagonal from a sections position */
 	private ColumnRenderSource getDiagonalRenderSource(ColumnRenderSource thisRenderSource, EDhDirection northOrSouth, EDhDirection eastOrWest, AbstractDhApiRenderDefinition renderDefinition)
@@ -424,6 +491,7 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 	{
 		// read now, the next build may have started by the time the upload finishes
 		int[] opaqueBufferFaces = this.pendingOpaqueBufferFaces;
+		int[] uploadingColumnCounts = this.loadingTerrainColumnCounts;
 		
 		CompletableFuture<LodBufferContainer> uploadFuture = LodBufferContainer.tryMakeAndUploadBuffersAsync(
 			this.pos, this.clientLevelWrapper, 
@@ -470,6 +538,7 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 				// close the old container
 				LodBufferContainer oldContainer = this.renderBufferContainer;
 				this.renderBufferContainer = bufferContainer.buffersUploaded ? bufferContainer : null;
+				this.terrainColumnCounts = uploadingColumnCounts;
 				if (oldContainer != null)
 				{
 					oldContainer.close();
@@ -497,6 +566,12 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 	//region
 	
 	public boolean canRender() { return this.renderBufferContainer != null; }
+	/** Returns false if the parent has terrain this section is missing */
+	public boolean coversParentTerrain(LodRenderSection parentSection)
+	{
+		int childIndex = DhSectionPos.getChildIndexOfParent(this.pos);
+		return this.terrainColumnCounts[PARENT_COLUMN_COUNT_INDEX] >= parentSection.terrainColumnCounts[childIndex];
+	}
 	public boolean gpuUploadComplete() 
 	{ 
 		return this.renderBufferContainer != null
