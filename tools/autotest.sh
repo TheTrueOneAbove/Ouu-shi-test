@@ -5,6 +5,7 @@
 # seedgen: also loads the Distant Horizons SeedGen addon (ARR, fetched from Modrinth, never committed).
 # VANTAGE_FLY=true: jump into far, coarse terrain and take 4 screenshots 25 s apart (LODs must sharpen, not stay as slabs).
 # VANTAGE_REUSE=true: reopen the world from the last run, stand still, take 4 screenshots (e.g. run 1 with seedgen, run 2 without).
+# VANTAGE_AB=true: frozen scene, 3 poses x shots A A B A toggling vantage.noFaceCull; check with tools/pixdiff.py <screenshots dir>; use a settled world (run twice, second with VANTAGE_REUSE=true).
 # iris: also loads Sodium + Iris + the Bliss shader pack from Modrinth.
 set -u
 MC=${1:-26.3}; shift || true

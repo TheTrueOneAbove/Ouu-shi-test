@@ -223,6 +223,14 @@ public class RenderBufferHandler implements AutoCloseable
 			//this.culledVertexCount = 0;
 		}
 		
+		// the shadow pass is seen from the sun, curved LODs can turn toward the camera, and wireframes show back faces.
+		// -Dvantage.noFaceCull=true is for before/after comparisons
+		float earthCurveRatio = Config.Client.Advanced.Graphics.Experimental.earthCurveRatio.get();
+		boolean cullFaces = !isShadowPass
+			&& earthCurveRatio >= -1.0f && earthCurveRatio <= 1.0f
+			&& !Config.Client.Advanced.Debugging.renderWireframe.get()
+			&& !Boolean.getBoolean("vantage.noFaceCull");
+		
 		// setup iterator with culling frustum
 		this.lodQuadTree.populateListWithEnabledRenderSections(this.tempProcessNodeList);
 		for (LodRenderSection renderSection : this.tempProcessNodeList)
@@ -284,6 +292,7 @@ public class RenderBufferHandler implements AutoCloseable
 					continue;
 				}
 
+				bufferContainer.updateVisibleFaces(cullFaces, renderParams.exactCameraPosition.x, renderParams.exactCameraPosition.y, renderParams.exactCameraPosition.z);
 				this.loadedNearToFarBuffers.add(bufferContainer);
 			}
 			catch (Exception e)

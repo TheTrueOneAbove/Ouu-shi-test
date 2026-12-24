@@ -25,6 +25,7 @@ import com.seibel.distanthorizons.api.interfaces.render.IDhApiCustomRenderRegist
 import com.seibel.distanthorizons.api.interfaces.render.IDhApiRenderableBoxGroup;
 import com.seibel.distanthorizons.api.interfaces.render.renderDef.*;
 import com.seibel.distanthorizons.api.interfaces.render.renderDef.objects.IDhApiGenericObjectVertexBufferContainer;
+import com.seibel.distanthorizons.api.interfaces.render.renderDef.objects.IDhApiVertexBufferWrapper;
 import com.seibel.distanthorizons.api.methods.events.abstractEvents.*;
 import com.seibel.distanthorizons.api.methods.events.sharedParameterObjects.DhApiRenderParam;
 import com.seibel.distanthorizons.api.objects.render.DhApiRenderableBoxGroupShading;
@@ -82,6 +83,8 @@ public class LodRenderer implements IDebugRenderable
 	
 	
 	private boolean vanillaSettingsOverridden = false;
+	/** never sorted (so no comparator), it's filled from an already sorted list */
+	private final SortedArraySet<LodBufferContainer> passBufferContainers = new SortedArraySet<>(null);
 	
 	
 	
@@ -418,7 +421,22 @@ public class LodRenderer implements IDebugRenderable
 		SortedArraySet<LodBufferContainer> lodBufferContainer = lodBufferHandler.getColumnRenderBuffers(renderEventParam);
 		if (lodBufferContainer != null)
 		{
-			terrainRenderer.render(renderEventParam, renderPass, lodBufferContainer);
+			this.passBufferContainers.clear();
+			for (int i = 0; i < lodBufferContainer.size(); i++)
+			{
+				LodBufferContainer container = lodBufferContainer.get(i);
+				IDhApiVertexBufferWrapper[] wrappers = (renderPass == EDhApiTerrainRenderPass.OPAQUE) ? container.getVboOpaqueWrappers()
+					: (renderPass == EDhApiTerrainRenderPass.TRANSPARENT) ? container.getVboTransparentWrappers()
+					: container.getVboWithoutSsaoWrappers();
+				if (wrappers.length != 0)
+				{
+					this.passBufferContainers.add(container);
+				}
+			}
+			
+			// called even when empty since Iris copies depth there
+			terrainRenderer.render(renderEventParam, renderPass, this.passBufferContainers);
+			this.passBufferContainers.clear(); // this singleton must not keep an unloaded level's buffers reachable
 		}
 	}
 	

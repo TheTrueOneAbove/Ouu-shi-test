@@ -152,6 +152,11 @@ public class LodQuadBuilder implements AutoCloseable
 	private EDhApiDebugRendering debugRenderingMode;
 	private EDhApiGrassSideRendering grassSideRenderingMode;
 	
+	/** bigger sections get a buffer per face direction, smaller ones aren't worth the extra draw calls */
+	private static final int MIN_QUADS_TO_SPLIT_FACES = 4000;
+	/** the direction each opaque buffer faces, null if it holds several or models */
+	private final ArrayList<EDhDirection> opaqueBufferFaces = new ArrayList<>();
+	
 	private int premergeCount = 0;
 	private EDhApiTerrainVertexFormat vertexFormat;
 	
@@ -447,7 +452,18 @@ public class LodQuadBuilder implements AutoCloseable
 	{
 		ArrayList<ByteBuffer> byteBufferList = new ArrayList<>(3);
 		
-		int byteBufferSize = getMaxBufferByteSize();
+		boolean isOpaque = (quadList == this.opaqueQuads);
+		boolean splitFaces = isOpaque && this.getCurrentOpaqueQuadsCount() > MIN_QUADS_TO_SPLIT_FACES;
+		if (isOpaque)
+		{
+			this.opaqueBufferFaces.clear();
+		}
+		
+		int remainingQuads = modelQuadList.size();
+		for (ArrayList<BufferQuad> quads : quadList)
+		{
+			remainingQuads += quads.size();
+		}
 		
 		ByteBuffer buffer = null;
 		// the box face directions, then the model quads
@@ -461,6 +477,11 @@ public class LodQuadBuilder implements AutoCloseable
 				continue;
 			}
 			
+			if (splitFaces)
+			{
+				buffer = null;
+			}
+			
 			// put all the quads in this direction into the buffer
 			for (int quadIndex = 0; quadIndex < quads.size(); quadIndex++)
 			{
@@ -469,6 +490,9 @@ public class LodQuadBuilder implements AutoCloseable
 				if (buffer == null 
 					|| buffer.remaining() < this.vertexFormat.bytesPerVertex * 4)
 				{
+					int quadsLeft = splitFaces ? (quads.size() - quadIndex) : remainingQuads;
+					int byteBufferSize = getStagingBufferByteSize((long) quadsLeft * this.vertexFormat.bytesPerVertex * 4);
+					
 					if ((byteBufferList.size() + 1) > checkout.getByteBufferWrapperCount())
 					{
 						ByteBufferCheckoutWrapper wrapper = new ByteBufferCheckoutWrapper(byteBufferSize);
@@ -481,9 +505,15 @@ public class LodQuadBuilder implements AutoCloseable
 					}
 					
 					byteBufferList.add(buffer);
+					if (isOpaque)
+					{
+						// face indices match the enum's order
+						this.opaqueBufferFaces.add((splitFaces && listIndex < quadList.length) ? EDhDirection.values()[listIndex] : null);
+					}
 				}
 				
 				this.putQuad(buffer, quads.get(quadIndex));
+				remainingQuads--;
 			}
 		}
 		
@@ -496,6 +526,12 @@ public class LodQuadBuilder implements AutoCloseable
 		}
 		
 		return byteBufferList;
+	}
+	/** rounded up to a power of 2 so pooled buffers are rarely re-allocated */
+	private static int getStagingBufferByteSize(long neededBytes)
+	{
+		int maxBytes = getMaxBufferByteSize();
+		return (neededBytes >= maxBytes) ? maxBytes : Math.min(maxBytes, Integer.highestOneBit(Math.max((int) neededBytes, 1) * 2 - 1));
 	}
 	private void putModelQuad(ByteBuffer bb, BufferQuad quad)
 	{
@@ -746,6 +782,19 @@ public class LodQuadBuilder implements AutoCloseable
 		return this.grassSideRenderingMode == EDhApiGrassSideRendering.GRASS_TOP_BLOCK
 			&& this.debugRenderingMode == EDhApiDebugRendering.OFF
 			&& this.vertexFormat == EDhApiTerrainVertexFormat.POS_META_COLOR_MATERIAL_NORMAL_TEXTURE_OFFSET;
+	}
+	
+	/** matches the buffers from the last {@link #makeOpaqueVertexBuffers}, null entries can face any direction */
+	public EDhDirection[] getOpaqueBufferFaces() { return this.opaqueBufferFaces.toArray(new EDhDirection[0]); }
+	/** relative to the level's lowest Y */
+	public int getHighestOpaqueDownFaceY()
+	{
+		int maxY = 0;
+		for (BufferQuad quad : this.opaqueQuads[EDhDirection.DOWN.faceIndex])
+		{
+			maxY = Math.max(maxY, quad.y);
+		}
+		return maxY;
 	}
 	
 	public int getCurrentOpaqueQuadsCount()

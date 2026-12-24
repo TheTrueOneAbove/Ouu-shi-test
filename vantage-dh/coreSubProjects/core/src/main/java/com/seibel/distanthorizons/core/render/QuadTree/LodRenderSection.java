@@ -107,6 +107,9 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 	 * unnecessary tasks from the executor.
 	 */
 	private Runnable getAndBuildRenderDataRunnable = null;
+	/** passed to {@link #uploadToGpuAsync} on the same thread, its signature is kept for mixins */
+	private volatile EDhDirection[] pendingOpaqueBufferFaces = new EDhDirection[0];
+	private volatile int pendingHighestDownFaceY = 0;
 	
 	
 	
@@ -197,6 +200,9 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 						ArrayList<ByteBuffer> opaqueBuffers = lodQuadBuilder.makeOpaqueVertexBuffers(opaqueCheckout);
 						ArrayList<ByteBuffer> transparentBuffers = lodQuadBuilder.makeTransparentVertexBuffers(transparentCheckout);
 						ArrayList<ByteBuffer> withoutSsaoBuffers = lodQuadBuilder.makeWithoutSsaoVertexBuffers(withoutSsaoCheckout);
+						
+						this.pendingOpaqueBufferFaces = lodQuadBuilder.getOpaqueBufferFaces();
+						this.pendingHighestDownFaceY = lodQuadBuilder.getHighestOpaqueDownFaceY();
 						
 						// uploading will primarily happen on the render thread
 						this.uploadToGpuAsync(future, opaqueBuffers, transparentBuffers, withoutSsaoBuffers, lodQuadBuilder.getVertexFormat())
@@ -410,6 +416,10 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 		ArrayList<ByteBuffer> withoutSsaoBuffers,
 		EDhApiTerrainVertexFormat vertexFormat)
 	{
+		// read now, the next build may have started by the time the upload finishes
+		EDhDirection[] opaqueBufferFaces = this.pendingOpaqueBufferFaces;
+		int highestDownFaceY = this.pendingHighestDownFaceY;
+		
 		CompletableFuture<LodBufferContainer> uploadFuture = LodBufferContainer.tryMakeAndUploadBuffersAsync(
 			this.pos, this.clientLevelWrapper, 
 			opaqueBuffers, 
@@ -449,6 +459,8 @@ public class LodRenderSection implements IDebugRenderable, AutoCloseable
 					this.renderDataDirty = true;
 					return;
 				}
+				
+				bufferContainer.setOpaqueBufferFaces(opaqueBufferFaces, highestDownFaceY);
 				
 				// close the old container
 				LodBufferContainer oldContainer = this.renderBufferContainer;
