@@ -25,6 +25,7 @@ import com.seibel.distanthorizons.api.interfaces.render.renderDef.objects.IDhApi
 import com.seibel.distanthorizons.api.interfaces.render.renderDef.objects.IDhApiVertexBufferWrapper;
 import com.seibel.distanthorizons.api.objects.math.DhApiVec3i;
 import com.seibel.distanthorizons.core.dependencyInjection.SingletonInjector;
+import com.seibel.distanthorizons.core.enums.EDhDirection;
 import com.seibel.distanthorizons.core.logging.DhLogger;
 import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
 import com.seibel.distanthorizons.core.pos.DhSectionPos;
@@ -42,6 +43,7 @@ import org.jetbrains.annotations.Nullable;
 
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.concurrent.*;
 
 /**
@@ -73,6 +75,12 @@ public class LodBufferContainer implements IDhApiTerrainBufferContainer, AutoClo
 	private final AbstractDhApiRenderDefinition renderDef = OverrideInjector.INSTANCE.get(AbstractDhApiRenderDefinition.class);
 	
 	private IDhApiVertexBufferWrapper[] vboOpaqueWrappers;
+	/** the opaque buffers that can face the camera, see {@link #updateVisibleFaces} */
+	private IDhApiVertexBufferWrapper[] visibleOpaqueWrappers;
+	/** the direction each opaque buffer faces, null entries are always drawn */
+	private EDhDirection[] opaqueBufferFaces = new EDhDirection[0];
+	/** relative to {@link #minCornerBlockPos} */
+	private int highestDownFaceY = 0;
 	private IDhApiVertexBufferWrapper[] vboTransparentWrappers;
 	private IDhApiVertexBufferWrapper[] vboWithoutSsaoWrappers;
 	
@@ -91,6 +99,7 @@ public class LodBufferContainer implements IDhApiTerrainBufferContainer, AutoClo
 		this.minCornerBlockPos = new DhApiVec3i(minCornerBlockPos.getX(), minCornerBlockPos.getY(), minCornerBlockPos.getZ());
 		this.vertexFormat = vertexFormat;
 		this.vboOpaqueWrappers = new IDhApiVertexBufferWrapper[0];
+		this.visibleOpaqueWrappers = this.vboOpaqueWrappers;
 		this.vboTransparentWrappers = new IDhApiVertexBufferWrapper[0];
 		this.vboWithoutSsaoWrappers = new IDhApiVertexBufferWrapper[0];
 		
@@ -106,7 +115,7 @@ public class LodBufferContainer implements IDhApiTerrainBufferContainer, AutoClo
 	//=========//
 	//region
 	
-	@Override public IDhApiVertexBufferWrapper[] getVboOpaqueWrappers() { return this.vboOpaqueWrappers; }
+	@Override public IDhApiVertexBufferWrapper[] getVboOpaqueWrappers() { return this.visibleOpaqueWrappers; }
 	@Override public IDhApiVertexBufferWrapper[] getVboTransparentWrappers() { return this.vboTransparentWrappers; }
 	@Override public IDhApiVertexBufferWrapper[] getVboWithoutSsaoWrappers() { return this.vboWithoutSsaoWrappers; }
 	@Override public IDhApiTerrainContainerUniformBufferWrapper getUniformContainer() { return this.uniformContainer; }
@@ -126,6 +135,61 @@ public class LodBufferContainer implements IDhApiTerrainBufferContainer, AutoClo
 	{
 		return this.renderDef != renderDefinition
 			|| this.vertexFormat != renderDefinition.getTerrainVertexFormat();
+	}
+	
+	//endregion
+	
+	
+	
+	//==============//
+	// face culling //
+	//==============//
+	//region
+	
+	public void setOpaqueBufferFaces(EDhDirection[] opaqueBufferFaces, int highestDownFaceY)
+	{
+		this.opaqueBufferFaces = opaqueBufferFaces;
+		this.highestDownFaceY = highestDownFaceY;
+	}
+	
+	/**
+	 * Drops the opaque buffers that only hold faces pointing away from the camera,
+	 * the GPU would back-face cull all of them. <br>
+	 * Transparent buffers are never dropped since Iris draws them double sided.
+	 */
+	public void updateVisibleFaces(boolean cullFaces, double camX, double camY, double camZ)
+	{
+		int visibleCount = 0;
+		IDhApiVertexBufferWrapper[] visibleWrappers = new IDhApiVertexBufferWrapper[this.vboOpaqueWrappers.length];
+		for (int i = 0; i < this.vboOpaqueWrappers.length; i++)
+		{
+			if (!cullFaces
+				|| i >= this.opaqueBufferFaces.length
+				|| this.canFaceCamera(this.opaqueBufferFaces[i], camX, camY, camZ))
+			{
+				visibleWrappers[visibleCount++] = this.vboOpaqueWrappers[i];
+			}
+		}
+		this.visibleOpaqueWrappers = (visibleCount == visibleWrappers.length) ? this.vboOpaqueWrappers : Arrays.copyOf(visibleWrappers, visibleCount);
+	}
+	private boolean canFaceCamera(@Nullable EDhDirection face, double camX, double camY, double camZ)
+	{
+		if (face == null)
+		{
+			return true;
+		}
+		
+		// the extra block covers view bobbing
+		int maxOffset = DhSectionPos.getBlockWidth(this.pos) + 1;
+		switch (face)
+		{
+			case DOWN: return camY < this.minCornerBlockPos.y + this.highestDownFaceY + 1;
+			case NORTH: return camZ < this.minCornerBlockPos.z + maxOffset;
+			case SOUTH: return camZ > this.minCornerBlockPos.z - 1;
+			case WEST: return camX < this.minCornerBlockPos.x + maxOffset;
+			case EAST: return camX > this.minCornerBlockPos.x - 1;
+			default: return true;
+		}
 	}
 	
 	//endregion
@@ -164,6 +228,7 @@ public class LodBufferContainer implements IDhApiTerrainBufferContainer, AutoClo
 		
 		// update arrays to contain buffers
 		bufferContainer.vboOpaqueWrappers = resizeWrapperArray(bufferContainer.vboOpaqueWrappers, opaqueBuffers.size());
+		bufferContainer.visibleOpaqueWrappers = bufferContainer.vboOpaqueWrappers;
 		bufferContainer.vboTransparentWrappers = resizeWrapperArray(bufferContainer.vboTransparentWrappers, transparentBuffers.size());
 		bufferContainer.vboWithoutSsaoWrappers = resizeWrapperArray(bufferContainer.vboWithoutSsaoWrappers, withoutSsaoBuffers.size());
 		
@@ -523,6 +588,7 @@ public class LodBufferContainer implements IDhApiTerrainBufferContainer, AutoClo
 		
 		RenderThreadTaskHandler.INSTANCE.queueRunningOnRenderThread("LodBufferContainer Close", () -> 
 		{
+			this.visibleOpaqueWrappers = new IDhApiVertexBufferWrapper[0]; // may be a copy that still holds the closed buffers
 			tryCloseBufferWrapperArray(this.vboOpaqueWrappers);
 			tryCloseBufferWrapperArray(this.vboTransparentWrappers);
 			tryCloseBufferWrapperArray(this.vboWithoutSsaoWrappers);

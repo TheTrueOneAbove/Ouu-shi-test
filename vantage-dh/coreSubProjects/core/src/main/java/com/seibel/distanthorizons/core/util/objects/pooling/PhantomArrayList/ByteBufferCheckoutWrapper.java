@@ -42,7 +42,7 @@ public class ByteBufferCheckoutWrapper
 	{
 		if (this.size != newSize)
 		{
-			if (this.size < newSize)
+			if (this.buffer == null || this.buffer.capacity() < newSize)
 			{
 				// the old buffer will automatically be garbage collected when no longer in use
 				// (hopefully at a relatively quick time to prevent too much native memory floating around)

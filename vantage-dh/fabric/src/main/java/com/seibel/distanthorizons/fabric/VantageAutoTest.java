@@ -1,6 +1,7 @@
 /*  This file is part of Vantage, a fork of the Distant Horizons mod (LGPL-3.0). */
 package com.seibel.distanthorizons.fabric;
 
+import com.seibel.distanthorizons.core.config.Config;
 import com.seibel.distanthorizons.core.logging.f3.F3Screen;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.Screenshot;
@@ -8,6 +9,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
 import net.minecraft.client.gui.screens.worldselection.WorldCreationUiState;
+import net.minecraft.world.level.levelgen.Heightmap;
 import com.seibel.distanthorizons.core.logging.DhLogger;
 import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
 
@@ -25,7 +27,11 @@ final class VantageAutoTest
 	private static final boolean FLY = Boolean.parseBoolean(System.getenv("VANTAGE_FLY"));
 	/** env VANTAGE_REUSE=true: reopen the last test world and stand still, e.g. to check a world after removing SeedGen */
 	private static final boolean REUSE = Boolean.parseBoolean(System.getenv("VANTAGE_REUSE"));
+	/** env VANTAGE_AB=true: frozen world, 3 camera poses, shots A A B A (A = -Dvantage.noFaceCull=true); compare with pixdiff.py */
+	private static final boolean AB = Boolean.parseBoolean(System.getenv("VANTAGE_AB"));
 	private static long t0;
+	private static double next = 40; // AB: time of the next step; 40 s for LODs to settle
+	private static int x, z, ground;
 	
 	static void tick(Minecraft mc)
 	{
@@ -77,6 +83,7 @@ final class VantageAutoTest
 		if (stage < 3 || mc.player == null) return;
 		double s = (System.nanoTime() - t0) / 1e9;
 		mc.player.getAbilities().flying = true;
+		if (AB) { ab(mc, s); return; }
 		if (FLY) { fly(mc, s); return; }
 		if (REUSE) { watch(mc, s, 0); return; }
 		// each stage runs once when its time is reached
@@ -86,6 +93,51 @@ final class VantageAutoTest
 		else if (stage == 6 && s > 72) { shot(mc, "3 down"); stats(); cmd(mc, "tp @s ~3000 160 ~ 0 10"); stage++; }
 		else if (stage == 7 && s > 150) { shot(mc, "4 after teleport"); stats(); stage++; }
 		else if (stage == 8 && s > 153) { LOG.info("VANTAGE-AUTOTEST done"); mc.stop(); stage++; }
+	}
+	
+	private static void ab(Minecraft mc, double s) throws Exception
+	{
+		if (stage == 3 && s > 2)
+		{
+			for (String rule : new String[] { "advance_time", "advance_weather", "spawn_mobs", "mob_drops" }) cmd(mc, "gamerule " + rule + " false");
+			cmd(mc, "gamerule random_tick_speed 0");
+			cmd(mc, "time set 6000");
+			cmd(mc, "weather clear");
+			cmd(mc, "kill @e[type=!player]");
+			#if MC_VER >= MC_26_2_0
+			if (!mc.gui.hud.isHidden()) mc.gui.hud.toggle();
+			#else
+			mc.options.hideGui = true;
+			#endif
+			mc.options.cloudStatus().set(net.minecraft.client.CloudStatus.OFF);
+			Config.Client.Advanced.Graphics.enableAntiAliasing.set(false);
+			Config.Client.Advanced.Graphics.GenericRendering.enableCloudRendering.set(false); // DH clouds drift too
+			x = mc.player.getBlockX();
+			z = mc.player.getBlockZ();
+			ground = mc.level.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z);
+			cmd(mc, "tp @s " + x + " 200 " + z + " 0 5");
+			stage++;
+		}
+		else if (stage >= 4 && stage <= 19 && s > next)
+		{
+			int pose = (stage - 4) / 5, step = (stage - 4) % 5;
+			if (pose == 3) { stats(); LOG.info("VANTAGE-AUTOTEST done"); mc.stop(); }
+			else if (step == 0)
+			{
+				if (pose == 0) cmd(mc, "tick freeze");
+				String[] at = { "200 " + z + " 0 5", (ground + 3) + " " + z + " 0 -30", "200 " + z + " 0 90" };
+				cmd(mc, "tp @s " + x + " " + at[pose]);
+				System.setProperty("vantage.noFaceCull", "true");
+				next = s + 10;
+			}
+			else
+			{
+				shot(mc, "ab pose" + (pose + 1) + " " + new String[] { "A1", "A2", "B", "A3" }[step - 1]);
+				System.setProperty("vantage.noFaceCull", String.valueOf(step != 2)); // step 3 is the B shot
+				next = s + 4; // >= 10 frames at 2.5 fps, and a new screenshot file name
+			}
+			stage++;
+		}
 	}
 	
 	/** 60 s so coarse far LODs exist, then jump into them and watch the terrain sharpen */
