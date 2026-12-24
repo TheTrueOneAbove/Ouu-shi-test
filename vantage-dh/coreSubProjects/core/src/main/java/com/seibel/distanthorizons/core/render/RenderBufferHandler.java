@@ -292,7 +292,7 @@ public class RenderBufferHandler implements AutoCloseable
 					continue;
 				}
 
-				bufferContainer.updateVisibleFaces(cullFaces, renderParams.exactCameraPosition.x, renderParams.exactCameraPosition.y, renderParams.exactCameraPosition.z);
+				bufferContainer.updateVisibleFaces(cullFaces, renderParams.exactCameraPosition.x, renderParams.exactCameraPosition.z);
 				this.loadedNearToFarBuffers.add(bufferContainer);
 			}
 			catch (Exception e)
