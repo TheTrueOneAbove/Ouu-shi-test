@@ -185,6 +185,7 @@ final class VantageAutoTest
 	{
 		if (stage >= 6 && stage <= 9)
 		{
+			walkTo(mc, stage == 6 || stage == 9 ? z - 11.5 : z - 1);
 			views[0]++;
 			if (findPortal(mc) != null) views[1]++;
 			if (!((List<?>) Class.forName("qouteall.imm_ptl.core.render.context_management.RenderStates").getField("lastPortalRenderInfos").get(null)).isEmpty()) views[2]++;
@@ -204,7 +205,7 @@ final class VantageAutoTest
 		else if (stage == 4 && s > next)
 		{
 			cmd(mc, "item replace entity @s weapon.mainhand with flint_and_steel");
-			stand(mc, 1.5, 47); // aims at the top of the bottom obsidian
+			cmd(mc, "tp @s " + (x + 0.5) + " " + FLOOR + " " + (z - 1) + " 0 47"); // aims at the top of the bottom obsidian
 			next = s + 3;
 			limit = s + 180;
 			stage++;
@@ -225,14 +226,12 @@ final class VantageAutoTest
 			else if (s > limit) { check(false, "portal lit", "no NetherPortalEntity on the client after 180 s"); end(mc); }
 			else if (s > next) { use(mc); next = s + 30; }
 		}
-		else if (stage == 6 && s <= next) mc.options.keyDown.setDown(mc.player.getZ() > z - 11); // walk back like a player until the whole portal is in view
-		else if (stage == 6)
+		else if (stage == 6 && s > next)
 		{
 			shot(mc, "through portal");
 			stats();
 			cmd(mc, "item replace entity @s weapon.mainhand with stone");
-			stand(mc, 1.5, 0);
-			next = s + 3;
+			next = s + 6;
 			limit = s + 60;
 			stage++;
 		}
@@ -251,7 +250,7 @@ final class VantageAutoTest
 				fill(mc, "the_nether", far.getX(), far.getY() + 1, far.getZ() + 1, far.getX(), far.getY() + 1, far.getZ() + 1, "stone");
 			}
 		}
-		else if (stage == 8 && s > next) { shot(mc, "block placed through portal"); checkStoneVisible(mc); stand(mc, 12, 0); next = s + 10; stage++; }
+		else if (stage == 8 && s > next) { shot(mc, "block placed through portal"); checkStoneVisible(mc); next = s + 10; stage++; }
 		else if (stage == 9 && s > next)
 		{
 			shot(mc, "through portal, nether cleared");
@@ -259,7 +258,7 @@ final class VantageAutoTest
 			cmd(mc, "effect give @s fire_resistance 1000 0 true"); // nether lava may flow in
 			cmd(mc, "effect give @s resistance 1000 4 true");
 			cmd(mc, "gamemode survival");
-			stand(mc, 3, 0);
+			mc.options.keyDown.setDown(false);
 			startWalk(s);
 		}
 		else if ((stage == 10 || stage == 13) && s > next)
@@ -335,7 +334,12 @@ final class VantageAutoTest
 	/** one press of the use key: handled in Minecraft.handleKeybinds, where Immersive Portals hooks in */
 	private static void use(Minecraft mc) { KeyMapping.click(mc.options.keyUse.getDefaultKey()); }
 	
-	private static void stand(Minecraft mc, double distance, int pitch) { cmd(mc, "tp @s " + (x + 0.5) + " " + FLOOR + " " + (z + 0.5 - distance) + " 0 " + pitch); }
+	/** no /tp once the portal is lit: Immersive Portals then sends the portal again and the client sometimes ends up without it, also with far terrain off */
+	private static void walkTo(Minecraft mc, double target)
+	{
+		mc.options.keyUp.setDown(mc.player.getZ() < target - 0.25);
+		mc.options.keyDown.setDown(mc.player.getZ() > target + 0.25);
+	}
 	
 	private static void fill(Minecraft mc, String dim, int x1, int y1, int z1, int x2, int y2, int z2, String block)
 	{
