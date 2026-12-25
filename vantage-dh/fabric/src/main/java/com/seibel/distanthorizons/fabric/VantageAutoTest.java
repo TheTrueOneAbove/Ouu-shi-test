@@ -9,12 +9,20 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.TitleScreen;
 import net.minecraft.client.gui.screens.worldselection.CreateWorldScreen;
 import net.minecraft.client.gui.screens.worldselection.WorldCreationUiState;
+import net.minecraft.client.KeyMapping;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.Vec3;
 import com.seibel.distanthorizons.core.logging.DhLogger;
 import com.seibel.distanthorizons.core.logging.DhLoggerBuilder;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /** Dev-only scripted run (-Dvantage.autotest=true): new world, fly, screenshots, stats, quit. Driven by tools/autotest.sh. */
 final class VantageAutoTest
@@ -29,14 +37,21 @@ final class VantageAutoTest
 	private static final boolean REUSE = Boolean.parseBoolean(System.getenv("VANTAGE_REUSE"));
 	/** env VANTAGE_AB=true: frozen world, 3 camera poses, shots A A B A (A = -Dvantage.noFaceCull=true); compare with pixdiff.py */
 	private static final boolean AB = Boolean.parseBoolean(System.getenv("VANTAGE_AB"));
-	private static long t0;
+	/** env VANTAGE_PORTALS=true: look, build and walk through an Immersive Portals nether portal; needs autotest.sh's portals argument */
+	private static final boolean PORTALS = Boolean.parseBoolean(System.getenv("VANTAGE_PORTALS"));
+	private static final int FLOOR = 281; // feet height at the portal: clear of terrain and clouds
+	private static final Set<String> screens = new LinkedHashSet<>(); // every screen seen since the current walk began
+	private static double limit, crossed; // time the current wait fails; time the walk reached the other dimension (0 = not yet)
+	private static long left; // nanoTime of the last tick in the old dimension (0 = never seen there)
+	private static BlockPos far; // first block behind the portal, at feet height, in the nether
+	private static long t0 = System.nanoTime();
 	private static double next = 40; // AB: time of the next step; 40 s for LODs to settle
 	private static int x, z, ground;
 	
 	static void tick(Minecraft mc)
 	{
 		try { step(mc); }
-		catch (Throwable t) { LOG.error("VANTAGE-AUTOTEST FAIL in stage " + stage, t); mc.stop(); }
+		catch (Throwable t) { LOG.error("VANTAGE-AUTOTEST FAIL in stage " + stage, t); if (PORTALS) end(mc); else mc.stop(); }
 	}
 	
 	private static void step(Minecraft mc) throws Exception
@@ -80,8 +95,16 @@ final class VantageAutoTest
 			t0 = System.nanoTime();
 			LOG.info("VANTAGE-AUTOTEST world joined");
 		}
-		if (stage < 3 || mc.player == null) return;
 		double s = (System.nanoTime() - t0) / 1e9;
+		if (PORTALS)
+		{
+			// before the null check: a loading screen can show while there is no player
+			if (screen != null) screens.add(screen.getClass().getSimpleName());
+			if (s > 500 && stage < 99) { check(false, "finished in time", "stage " + stage + " screen " + screen); end(mc); }
+			if (stage >= 3 && mc.player != null && mc.level != null) portals(mc, s);
+			return;
+		}
+		if (stage < 3 || mc.player == null) return;
 		mc.player.getAbilities().flying = true;
 		if (AB) { ab(mc, s); return; }
 		if (FLY) { fly(mc, s); return; }
@@ -154,6 +177,160 @@ final class VantageAutoTest
 		if (stage < 5) stage = 5;
 		if (stage <= 8 && s > start + (stage - 4) * 25) { shot(mc, "watch " + (stage - 4) * 25 + "s"); stats(); stage++; }
 		else if (stage == 9 && s > start + 103) { LOG.info("VANTAGE-AUTOTEST done"); mc.stop(); stage++; }
+	}
+	
+	/** frame along X at z, player on the -z side looking +z; the opening is 30 x 6, vanilla's limit is 21 */
+	private static void portals(Minecraft mc, double s) throws Exception
+	{
+		if (stage == 3 && s > 2)
+		{
+			mc.options.pauseOnLostFocus = false; // the pause screen would fail the no-screen check
+			x = mc.player.getBlockX();
+			z = mc.player.getBlockZ();
+			cmd(mc, "difficulty peaceful");
+			fill(mc, "overworld", x - 16, FLOOR - 1, z - 14, x + 15, FLOOR - 1, z - 1, "stone");
+			fill(mc, "overworld", x - 16, FLOOR - 1, z, x + 15, FLOOR + 6, z, "obsidian");
+			fill(mc, "overworld", x - 15, FLOOR, z, x + 14, FLOOR + 5, z, "air");
+			next = s + 3;
+			stage++;
+		}
+		else if (stage == 4 && s > next)
+		{
+			cmd(mc, "item replace entity @s weapon.mainhand with flint_and_steel");
+			stand(mc, 1.5, 47); // aims at the top of the bottom obsidian
+			next = s + 3;
+			limit = s + 180;
+			stage++;
+		}
+		else if (stage == 5)
+		{
+			Entity portal = findPortal(mc);
+			if (portal != null)
+			{
+				String size = get(portal, "getWidth") + " x " + get(portal, "getHeight") + " to " + get(portal, "getDestDim");
+				check(size.matches("(30.0 x 6.0|6.0 x 30.0) .*") && get(portal, "getDestDim") == Level.NETHER, "portal lit", size);
+				far = BlockPos.containing((Vec3) portal.getClass().getMethod("transformPoint", Vec3.class).invoke(portal, new Vec3(x + 0.5, FLOOR + 0.5, z + 1.5)));
+				LOG.info("VANTAGE-AUTOTEST far side " + far);
+				stand(mc, 4, 0);
+				next = s + 40;
+				stage++;
+			}
+			else if (s > limit) { check(false, "portal lit", "no NetherPortalEntity on the client after 180 s"); end(mc); }
+			else if (s > next) { use(mc); next = s + 30; }
+		}
+		else if (stage == 6 && s > next)
+		{
+			shot(mc, "through portal");
+			stats();
+			cmd(mc, "item replace entity @s weapon.mainhand with stone");
+			stand(mc, 1.5, 0);
+			next = s + 3;
+			limit = s + 60;
+			stage++;
+		}
+		else if (stage == 7 && s > next)
+		{
+			// the support sits at eye height 3 blocks away, so the new block lands between it and the portal
+			boolean placed = netherStone(mc, far.above());
+			next = s + 4;
+			if (placed || s > limit) { check(placed, "block placed through portal", far.above() + " IP target " + ipTarget()); stage++; }
+			else if (netherStone(mc, far.offset(0, 1, 1))) { LOG.info("VANTAGE-AUTOTEST use, IP target " + ipTarget()); use(mc); }
+			else
+			{
+				// never touch the portal's own layer, that breaks it
+				fill(mc, "the_nether", far.getX() - 3, far.getY() - 1, far.getZ(), far.getX() + 3, far.getY() - 1, far.getZ() + 13, "stone");
+				fill(mc, "the_nether", far.getX() - 3, far.getY(), far.getZ(), far.getX() + 3, far.getY() + 4, far.getZ() + 13, "air");
+				fill(mc, "the_nether", far.getX(), far.getY() + 1, far.getZ() + 1, far.getX(), far.getY() + 1, far.getZ() + 1, "stone");
+			}
+		}
+		else if (stage == 8 && s > next) { shot(mc, "block placed through portal"); next = s + 2; stage++; }
+		else if (stage == 9 && s > next)
+		{
+			fill(mc, "the_nether", far.getX(), far.getY() + 1, far.getZ(), far.getX(), far.getY() + 1, far.getZ() + 1, "air"); // out of the way
+			cmd(mc, "effect give @s fire_resistance 1000 0 true"); // nether lava may flow in
+			cmd(mc, "effect give @s resistance 1000 4 true");
+			cmd(mc, "gamemode survival");
+			stand(mc, 3, 0);
+			startWalk(s);
+		}
+		else if ((stage == 10 || stage == 13) && s > next)
+		{
+			boolean there = mc.level.dimension() == (stage == 10 ? Level.NETHER : Level.OVERWORLD);
+			if (!there && crossed == 0) left = System.nanoTime();
+			if (there && crossed == 0)
+			{
+				crossed = s;
+				check(left != 0, walk(), left == 0 ? "was already there before walking" : (System.nanoTime() - left) / 1000000 + " ms from the last tick in the old dimension to the first in the new one");
+			}
+			mc.options.keyUp.setDown(crossed == 0); // every tick: focus changes release keys
+			if (crossed == 0 && s > limit) { check(false, walk(), "still at " + mc.player.position() + " after 60 s, screens " + screens); end(mc); }
+			else if (crossed != 0 && s > crossed + 1) { shot(mc, "after " + walk()); stage++; }
+		}
+		else if ((stage == 11 || stage == 14) && s > crossed + 5)
+		{
+			check(screens.isEmpty(), walk() + " without a screen", "seen " + screens);
+			check(mc.level.dimension() == (stage == 11 ? Level.NETHER : Level.OVERWORLD), walk() + " kept", "5 s later in " + mc.level.dimension());
+			stage++;
+		}
+		else if (stage == 12 && s > crossed + 30)
+		{
+			shot(mc, "nether 30 s later");
+			stats();
+			mc.player.setYRot(180);
+			mc.player.setXRot(0);
+			startWalk(s);
+		}
+		else if (stage == 15) end(mc);
+	}
+	
+	private static String walk() { return stage < 13 ? "walk to nether" : "walk back"; }
+	
+	private static void startWalk(double s)
+	{
+		screens.clear();
+		crossed = left = 0;
+		next = s + 3;
+		limit = s + 63;
+		stage++;
+	}
+	
+	/** the portal face the player looks at; each frame has one entity per face */
+	private static Entity findPortal(Minecraft mc) throws Exception
+	{
+		for (Entity e : mc.level.entitiesForRendering())
+			if (e.getClass().getName().equals("qouteall.imm_ptl.core.portal.nether_portal.NetherPortalEntity") && e.distanceToSqr(x, FLOOR, z) < 400 && (boolean) get(e, "isPortalValid") && ((Vec3) get(e, "getNormal")).z < 0) return e;
+		return null;
+	}
+	
+	private static Object get(Object o, String method) throws Exception { return o.getClass().getMethod(method).invoke(o); }
+	
+	/** what Immersive Portals thinks the crosshair hits behind the portal, null if nothing */
+	private static Object ipTarget() throws Exception { return Class.forName("qouteall.imm_ptl.core.block_manipulation.BlockManipulationClient").getMethod("getDebugString").invoke(null); }
+	
+	private static boolean netherStone(Minecraft mc, BlockPos pos) { return mc.getSingleplayerServer().getLevel(Level.NETHER).getBlockState(pos).getBlock() == Blocks.STONE; }
+	
+	/** one press of the use key: handled in Minecraft.handleKeybinds, where Immersive Portals hooks in */
+	private static void use(Minecraft mc) { KeyMapping.click(mc.options.keyUse.getDefaultKey()); }
+	
+	private static void stand(Minecraft mc, double distance, int pitch) { cmd(mc, "tp @s " + (x + 0.5) + " " + FLOOR + " " + (z + 0.5 - distance) + " 0 " + pitch); }
+	
+	private static void fill(Minecraft mc, String dim, int x1, int y1, int z1, int x2, int y2, int z2, String block)
+	{
+		cmd(mc, "execute in minecraft:" + dim + " run fill " + x1 + " " + y1 + " " + z1 + " " + x2 + " " + y2 + " " + z2 + " " + block);
+	}
+	
+	private static void check(boolean ok, String what, String details)
+	{
+		if (ok) LOG.info("VANTAGE-AUTOTEST PASS " + what + " (" + details + ")");
+		else LOG.error("VANTAGE-AUTOTEST FAIL " + what + " " + details);
+	}
+	
+	private static void end(Minecraft mc)
+	{
+		mc.options.keyUp.setDown(false);
+		LOG.info("VANTAGE-AUTOTEST done");
+		mc.stop();
+		stage = 99;
 	}
 	
 	private static void cmd(Minecraft mc, String c)

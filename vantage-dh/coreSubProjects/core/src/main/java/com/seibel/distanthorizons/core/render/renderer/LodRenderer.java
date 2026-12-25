@@ -49,6 +49,7 @@ import com.seibel.distanthorizons.core.util.objects.SortedArraySet;
 import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IMinecraftClientWrapper;
 import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IMinecraftRenderWrapper;
 import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IProfilerWrapper;
+import com.seibel.distanthorizons.core.wrapperInterfaces.modAccessor.IImmersivePortalsAccessor;
 import com.seibel.distanthorizons.core.wrapperInterfaces.modAccessor.IIrisAccessor;
 import com.seibel.distanthorizons.coreapi.DependencyInjection.ApiEventInjector;
 
@@ -77,6 +78,7 @@ public class LodRenderer implements IDebugRenderable
 	private static class DelayedAccessors
 	{
 		private static final IIrisAccessor IRIS = ModAccessorInjector.INSTANCE.get(IIrisAccessor.class);
+		private static final IImmersivePortalsAccessor IMMERSIVE_PORTALS = ModAccessorInjector.INSTANCE.get(IImmersivePortalsAccessor.class);
 	}
 	
 	public static final LodRenderer INSTANCE = new LodRenderer();
@@ -422,8 +424,9 @@ public class LodRenderer implements IDebugRenderable
 
 			IDhApiBlazeTextureWrapper depthTexture = renderDefinition.getDepthTextureWrapper();
 			if (depthTexture != null
-				// the shadow pass isn't rendered from the player's camera
-				&& (DelayedAccessors.IRIS == null || !DelayedAccessors.IRIS.isRenderingShadowPass()))
+				// the shadow pass and portal views aren't rendered from the player's camera
+				&& (DelayedAccessors.IRIS == null || !DelayedAccessors.IRIS.isRenderingShadowPass())
+				&& (DelayedAccessors.IMMERSIVE_PORTALS == null || !DelayedAccessors.IMMERSIVE_PORTALS.isRenderingPortal()))
 			{
 				MC_RENDER.tryReadCrosshairDepth(depthTexture, renderParams);
 			}
