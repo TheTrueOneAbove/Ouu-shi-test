@@ -205,7 +205,7 @@ final class VantageAutoTest
 		else if (stage == 4 && s > next)
 		{
 			cmd(mc, "item replace entity @s weapon.mainhand with flint_and_steel");
-			cmd(mc, "tp @s " + (x + 0.5) + " " + FLOOR + " " + (z - 1) + " 0 47"); // aims at the top of the bottom obsidian
+			cmd(mc, "tp @s " + (x + 0.5) + " " + FLOOR + " " + (z - 1.0) + " 0 47"); // aims at the top of the bottom obsidian
 			next = s + 3;
 			limit = s + 180;
 			stage++;
