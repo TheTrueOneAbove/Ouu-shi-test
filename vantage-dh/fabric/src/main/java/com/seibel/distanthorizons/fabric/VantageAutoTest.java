@@ -43,6 +43,7 @@ final class VantageAutoTest
 	private static final Set<String> screens = new LinkedHashSet<>(); // every screen seen since the current walk began
 	private static double limit, crossed; // time the current wait fails; time the walk reached the other dimension (0 = not yet)
 	private static long left; // nanoTime of the last tick in the old dimension (0 = never seen there)
+	private static final int[] views = new int[3]; // since the last screenshot: ticks, ticks with the portal entity, ticks after a frame that drew a portal
 	private static BlockPos far; // first block behind the portal, at feet height, in the nether
 	private static long t0 = System.nanoTime();
 	private static double next = 40; // AB: time of the next step; 40 s for LODs to settle
@@ -182,6 +183,12 @@ final class VantageAutoTest
 	/** frame along X at z, player on the -z side looking +z; the opening is 30 x 6, vanilla's limit is 21 */
 	private static void portals(Minecraft mc, double s) throws Exception
 	{
+		if (stage >= 6 && stage <= 9)
+		{
+			views[0]++;
+			if (findPortal(mc) != null) views[1]++;
+			if (!((List<?>) Class.forName("qouteall.imm_ptl.core.render.context_management.RenderStates").getField("lastPortalRenderInfos").get(null)).isEmpty()) views[2]++;
+		}
 		if (stage == 3 && s > 2)
 		{
 			mc.options.pauseOnLostFocus = false; // the pause screen would fail the no-screen check
@@ -342,7 +349,8 @@ final class VantageAutoTest
 	
 	private static void shot(Minecraft mc, String name)
 	{
-		LOG.info("VANTAGE-AUTOTEST screenshot " + name + " fps " + mc.getFps());
+		LOG.info("VANTAGE-AUTOTEST screenshot " + name + " fps " + mc.getFps() + (PORTALS ? " portal drawn in " + views[2] + " of " + views[0] + " ticks, entity in " + views[1] : ""));
+		java.util.Arrays.fill(views, 0);
 		Screenshot.grab(mc, false);
 	}
 	
