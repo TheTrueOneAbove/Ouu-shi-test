@@ -244,7 +244,8 @@ public class GLState implements AutoCloseable
 		{
 			LWJGL.glDisable(GL11.GL_STENCIL_TEST);
 		}
-		LWJGL.glStencilFunc(this.stencilFunc, this.stencilRef, this.stencilMask);
+		// the stencil func is never changed by DH and must not be restored: GL reports a reference of 0 while
+		// a framebuffer without stencil is bound, which moved Immersive Portals' view outside of the portal
 		
 		GLMC.glViewport(this.view[0], this.view[1], this.view[2], this.view[3]);
 		if (this.cull)
