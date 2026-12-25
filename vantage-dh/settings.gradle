@@ -50,6 +50,8 @@ def loadVersionProperties() {
     props.load(new FileInputStream("$rootDir/versionProperties/${mcVersion}.properties"))
 
     props.each { key, value -> gradle.ext.set(key, value) }
+    // tools/autotest.sh portals: a mod under test can need a newer loader than Vantage does
+    if (hasProperty("fabricLoaderVer")) gradle.ext.set("fabric_loader_version", fabricLoaderVer)
     gradle.ext.mcVers = mcVers
     gradle.ext.mcIndex = mcIndex
 }

@@ -211,7 +211,7 @@ final class VantageAutoTest
 				check(size.matches("(30.0 x 6.0|6.0 x 30.0) .*") && get(portal, "getDestDim") == Level.NETHER, "portal lit", size);
 				far = BlockPos.containing((Vec3) portal.getClass().getMethod("transformPoint", Vec3.class).invoke(portal, new Vec3(x + 0.5, FLOOR + 0.5, z + 1.5)));
 				LOG.info("VANTAGE-AUTOTEST far side " + far);
-				stand(mc, 4, 0);
+				stand(mc, 12, 0); // the whole portal is in view
 				next = s + 40;
 				stage++;
 			}
@@ -243,9 +243,10 @@ final class VantageAutoTest
 				fill(mc, "the_nether", far.getX(), far.getY() + 1, far.getZ() + 1, far.getX(), far.getY() + 1, far.getZ() + 1, "stone");
 			}
 		}
-		else if (stage == 8 && s > next) { shot(mc, "block placed through portal"); next = s + 2; stage++; }
+		else if (stage == 8 && s > next) { shot(mc, "block placed through portal"); stand(mc, 12, 0); next = s + 10; stage++; }
 		else if (stage == 9 && s > next)
 		{
+			shot(mc, "through portal, nether cleared");
 			fill(mc, "the_nether", far.getX(), far.getY() + 1, far.getZ(), far.getX(), far.getY() + 1, far.getZ() + 1, "air"); // out of the way
 			cmd(mc, "effect give @s fire_resistance 1000 0 true"); // nether lava may flow in
 			cmd(mc, "effect give @s resistance 1000 4 true");
