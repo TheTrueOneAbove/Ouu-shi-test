@@ -100,6 +100,8 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 	 * IE {@link RenderBufferHandler} will walk through the tree each frame.
 	 */
 	private final ReentrantLock treeTickLock = new ReentrantLock();
+	/** unlike the tree's center this is exact, the center only moves in steps */
+	volatile DhBlockPos2D lastTickPos = this.getCenterBlockPos();
 	
 	private final AtomicBoolean requeueAllRetrievalTasksRef = new AtomicBoolean(false);
 	private final AtomicBoolean queueThreadRunningRef = new AtomicBoolean(false);
@@ -266,6 +268,7 @@ public class LodQuadTree extends QuadTree<LodRenderSection> implements IDebugRen
 			
 			try
 			{
+				this.lastTickPos = playerPos;
 				this.updateAllRenderSections(playerPos);
 			}
 			catch (Exception e)

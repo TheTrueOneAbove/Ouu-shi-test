@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
-# Scripted in-game test of the Vantage (DH fork) Fabric build: ./tools/autotest.sh 26.3 [iris]
+# Scripted in-game test of the Vantage (DH fork) Fabric build: ./tools/autotest.sh 26.3 [iris] [seedgen] [portals]
 # Boots the dev client on a virtual display with software GL, makes a fresh world, flies, takes
 # 4 screenshots, logs fps + DH F3 stats, quits; then prints errors from the log.
 # seedgen: also loads the Distant Horizons SeedGen addon (ARR, fetched from Modrinth, never committed).
 # VANTAGE_FLY=true: jump into far, coarse terrain and take 4 screenshots 25 s apart (LODs must sharpen, not stay as slabs).
 # VANTAGE_REUSE=true: reopen the world from the last run, stand still, take 4 screenshots (e.g. run 1 with seedgen, run 2 without).
 # VANTAGE_AB=true: frozen scene, 3 poses x shots A A B A toggling vantage.noFaceCull; check with tools/pixdiff.py <screenshots dir>; use a settled world (run twice, second with VANTAGE_REUSE=true).
+# portals: also loads Immersive Portals: Updated (26.3 only) and sets VANTAGE_PORTALS=true: light a 30x6 nether portal,
+#   look, place a block and walk through it and back; logs VANTAGE-AUTOTEST PASS/FAIL per check.
 # iris: also loads Sodium + Iris + the Bliss shader pack from Modrinth.
 set -u
 MC=${1:-26.3}; shift || true
-IRIS=0; SEEDGEN=0
-for a in "$@"; do [ "$a" = iris ] && IRIS=1; [ "$a" = seedgen ] && SEEDGEN=1; done
+IRIS=0; SEEDGEN=0; PORTALS=0; unset VANTAGE_PORTALS
+for a in "$@"; do [ "$a" = iris ] && IRIS=1; [ "$a" = seedgen ] && SEEDGEN=1; [ "$a" = portals ] && PORTALS=1; done
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/vantage-dh"
 export JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64
@@ -42,6 +44,12 @@ fi
 if [ $SEEDGEN = 1 ]; then
 	G=$(fetch distant-horizons-seedgen fabric) || { echo "seedgen not on Modrinth for $MC"; exit 1; }
 	cp "$G" $R/mods/
+fi
+if [ $PORTALS = 1 ]; then
+	P=$(fetch immersive-portals-updated fabric) || { echo "immersive-portals-updated not on Modrinth for $MC"; exit 1; }
+	cp "$P" $R/mods/
+	echo '{"initialScreenShown":true,"enableUpdateNotification":false,"checkModInfoFromInternet":false}' > $R/config/immersive_portals.json
+	export VANTAGE_PORTALS=true
 fi
 
 # SDL's GLX path wants an sRGB visual Xvfb lacks; EGL works.

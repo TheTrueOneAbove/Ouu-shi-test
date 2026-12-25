@@ -489,6 +489,12 @@ public class ClientApi
 						// due to the conflicting zoom information.
 						updateCameraZoom = false;
 					}
+					else if (DelayedAccessors.IMMERSIVE_PORTALS != null
+						&& DelayedAccessors.IMMERSIVE_PORTALS.isRenderingPortal())
+					{
+						// same for the view through a portal
+						updateCameraZoom = false;
+					}
 					
 					if (updateCameraZoom)
 					{
