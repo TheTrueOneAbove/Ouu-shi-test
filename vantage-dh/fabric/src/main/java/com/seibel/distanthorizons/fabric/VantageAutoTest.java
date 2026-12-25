@@ -300,7 +300,7 @@ final class VantageAutoTest
 			int c = image.getPixel(image.getWidth() * 9 / 16, image.getHeight() / 2); // beside the crosshair
 			image.close();
 			int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
-			check(Math.max(r, Math.max(g, b)) - Math.min(r, Math.min(g, b)) < 35 && g > 40, "placed block visible through portal", "rgb " + r + " " + g + " " + b);
+			check(Math.max(r, Math.max(g, b)) - Math.min(r, Math.min(g, b)) < 30 && g > 40, "placed block visible through portal", "rgb " + r + " " + g + " " + b);
 		});
 		#endif
 	}
