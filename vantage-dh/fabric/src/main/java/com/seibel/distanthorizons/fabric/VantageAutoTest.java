@@ -278,6 +278,8 @@ final class VantageAutoTest
 		{
 			check(screens.isEmpty(), walk() + " without a screen", "seen " + screens);
 			check(mc.level.dimension() == (stage == 11 ? Level.NETHER : Level.OVERWORLD), walk() + " kept", "5 s later in " + mc.level.dimension());
+			if (stage == 14) mc.player.setYRot(0); // back to the portal
+			next = s + 5;
 			stage++;
 		}
 		else if (stage == 12 && s > crossed + 30)
@@ -288,7 +290,12 @@ final class VantageAutoTest
 			mc.player.setXRot(0);
 			startWalk(s);
 		}
-		else if (stage == 15) end(mc);
+		else if (stage == 15 && s > next)
+		{
+			check(findPortal(mc) != null, "portal still there after the round trip", "player at " + mc.player.position());
+			shot(mc, "through portal after the round trip");
+			end(mc);
+		}
 	}
 	
 	/** the placed block fills the middle of the screen: grey, unlike the sky or the nether's red fog */
