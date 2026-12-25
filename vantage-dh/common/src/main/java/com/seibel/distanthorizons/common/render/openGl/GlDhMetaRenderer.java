@@ -23,6 +23,7 @@ import com.seibel.distanthorizons.core.render.DhApiRenderProxy;
 import com.seibel.distanthorizons.core.render.RenderParam;
 import com.seibel.distanthorizons.core.wrapperInterfaces.minecraft.IMinecraftRenderWrapper;
 import com.seibel.distanthorizons.core.wrapperInterfaces.misc.ILightMapWrapper;
+import com.seibel.distanthorizons.core.wrapperInterfaces.modAccessor.IImmersivePortalsAccessor;
 import com.seibel.distanthorizons.core.wrapperInterfaces.modAccessor.IIrisAccessor;
 import com.seibel.distanthorizons.core.wrapperInterfaces.modAccessor.IOptifineAccessor;
 import com.seibel.distanthorizons.api.interfaces.render.renderDef.IDhApiMetaRenderer;
@@ -55,6 +56,7 @@ public class GlDhMetaRenderer implements IDhApiMetaRenderer
 	
 	private static final IOptifineAccessor OPTIFINE_ACCESSOR = ModAccessorInjector.INSTANCE.get(IOptifineAccessor.class);
 	private static final IIrisAccessor IRIS_ACCESSOR = ModAccessorInjector.INSTANCE.get(IIrisAccessor.class);
+	private static final IImmersivePortalsAccessor IMMERSIVE_PORTALS = ModAccessorInjector.INSTANCE.get(IImmersivePortalsAccessor.class);
 	
 	
 	private int activeFramebufferId = -1;
@@ -426,9 +428,9 @@ public class GlDhMetaRenderer implements IDhApiMetaRenderer
 	@Override
 	public void runRenderPassCleanup(DhApiRenderParam renderParams)
 	{
-		// the shadow pass isn't rendered from the player's camera
-		if (IRIS_ACCESSOR == null
-			|| !IRIS_ACCESSOR.isRenderingShadowPass())
+		// the shadow pass and portal views aren't rendered from the player's camera
+		if ((IRIS_ACCESSOR == null || !IRIS_ACCESSOR.isRenderingShadowPass())
+			&& (IMMERSIVE_PORTALS == null || !IMMERSIVE_PORTALS.isRenderingPortal()))
 		{
 			// before the depth clear below
 			GlDhCrosshairDepthReader.INSTANCE.tryRead(this.activeFramebufferId, this.textureWidth, this.textureHeight, renderParams);

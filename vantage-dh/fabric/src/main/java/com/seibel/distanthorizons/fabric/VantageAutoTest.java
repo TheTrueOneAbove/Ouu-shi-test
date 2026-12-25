@@ -218,14 +218,15 @@ final class VantageAutoTest
 				check(size.matches("(30.0 x 6.0|6.0 x 30.0) .*") && get(portal, "getDestDim") == Level.NETHER, "portal lit", size);
 				far = BlockPos.containing((Vec3) portal.getClass().getMethod("transformPoint", Vec3.class).invoke(portal, new Vec3(x + 0.5, FLOOR + 0.5, z + 1.5)));
 				LOG.info("VANTAGE-AUTOTEST far side " + far);
-				stand(mc, 12, 0); // the whole portal is in view
+				mc.player.setXRot(0);
 				next = s + 40;
 				stage++;
 			}
 			else if (s > limit) { check(false, "portal lit", "no NetherPortalEntity on the client after 180 s"); end(mc); }
 			else if (s > next) { use(mc); next = s + 30; }
 		}
-		else if (stage == 6 && s > next)
+		else if (stage == 6 && s <= next) mc.options.keyDown.setDown(mc.player.getZ() > z - 11); // walk back like a player until the whole portal is in view
+		else if (stage == 6)
 		{
 			shot(mc, "through portal");
 			stats();
@@ -250,7 +251,7 @@ final class VantageAutoTest
 				fill(mc, "the_nether", far.getX(), far.getY() + 1, far.getZ() + 1, far.getX(), far.getY() + 1, far.getZ() + 1, "stone");
 			}
 		}
-		else if (stage == 8 && s > next) { shot(mc, "block placed through portal"); stand(mc, 12, 0); next = s + 10; stage++; }
+		else if (stage == 8 && s > next) { shot(mc, "block placed through portal"); checkStoneVisible(mc); stand(mc, 12, 0); next = s + 10; stage++; }
 		else if (stage == 9 && s > next)
 		{
 			shot(mc, "through portal, nether cleared");
@@ -289,6 +290,20 @@ final class VantageAutoTest
 			startWalk(s);
 		}
 		else if (stage == 15) end(mc);
+	}
+	
+	/** the placed block fills the middle of the screen: grey, unlike the sky or the nether's red fog */
+	private static void checkStoneVisible(Minecraft mc)
+	{
+		#if MC_VER >= MC_26_3_0
+		Screenshot.takeScreenshot(mc.gameRenderer.mainRenderTarget(), image ->
+		{
+			int c = image.getPixel(image.getWidth() * 9 / 16, image.getHeight() / 2); // beside the crosshair
+			image.close();
+			int r = (c >> 16) & 255, g = (c >> 8) & 255, b = c & 255;
+			check(Math.max(r, Math.max(g, b)) - Math.min(r, Math.min(g, b)) < 25 && g > 40, "placed block visible through portal", "rgb " + r + " " + g + " " + b);
+		});
+		#endif
 	}
 	
 	private static String walk() { return stage < 13 ? "walk to nether" : "walk back"; }
