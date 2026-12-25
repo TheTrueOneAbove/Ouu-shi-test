@@ -11,7 +11,7 @@
 # iris: also loads Sodium + Iris + the Bliss shader pack from Modrinth.
 set -u
 MC=${1:-26.3}; shift || true
-IRIS=0; SEEDGEN=0; PORTALS=0; unset VANTAGE_PORTALS
+IRIS=0; SEEDGEN=0; PORTALS=0; unset VANTAGE_PORTALS LOADER
 for a in "$@"; do [ "$a" = iris ] && IRIS=1; [ "$a" = seedgen ] && SEEDGEN=1; [ "$a" = portals ] && PORTALS=1; done
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT/vantage-dh"
@@ -50,10 +50,11 @@ if [ $PORTALS = 1 ]; then
 	cp "$P" $R/mods/
 	echo '{"initialScreenShown":true,"enableUpdateNotification":false,"checkModInfoFromInternet":false}' > $R/config/immersive_portals.json
 	export VANTAGE_PORTALS=true
+	LOADER=-PfabricLoaderVer=0.20.1 # the mod's minimum
 fi
 
 # SDL's GLX path wants an sRGB visual Xvfb lacks; EGL works.
-DISPLAY=:99 SDL_VIDEO_FORCE_EGL=1 timeout 900 ./gradlew fabric:runClient -PmcVer="$MC.0" -Pautotest=true -Pmenushot=${VANTAGE_MENUSHOT:-false} --no-daemon -q >$R/autotest-gradle.log 2>&1
+DISPLAY=:99 SDL_VIDEO_FORCE_EGL=1 timeout 900 ./gradlew fabric:runClient -PmcVer="$MC.0" -Pautotest=true ${LOADER:-} -Pmenushot=${VANTAGE_MENUSHOT:-false} --no-daemon -q >$R/autotest-gradle.log 2>&1
 echo "exit $?"
 L=$R/logs/latest.log
 grep -E "VANTAGE-AUTOTEST" "$L"
